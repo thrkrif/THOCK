@@ -4,6 +4,11 @@ on:
   pull_request:
     branches: [ "main", "dev" ]
 
+# 같은 PR 에 새 커밋이 오면 이전 실행은 취소한다
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-test:
     runs-on: ubuntu-latest
@@ -45,8 +50,8 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x ./gradlew
 
-      - name: Run test
-        run: ./gradlew test -Dspring.profiles.active=test
-
-      - name: Build project
-        run: ./gradlew build -x test
+      # test 와 build 를 한 번의 Gradle 실행으로 (build 가 test 를 포함). 설정 단계를 두 번 하지 않는다
+      # --parallel: 모듈 단위 동시 실행. gradle.properties 로 켜면 CD 가 전체 서비스를 재배포하므로 CI 에서만 켠다
+      # (payment/settlement 테스트는 같은 test_db 를 써서 settlement 가 payment 뒤에 돌도록 settlement-service/build.gradle 에 지정)
+      - name: Test and build
+        run: ./gradlew build --parallel -Dspring.profiles.active=test
