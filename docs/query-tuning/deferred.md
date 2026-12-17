@@ -4,14 +4,12 @@
 
 | 항목 | 지금 | 필요한 변경 |
 |---|---|---|
-| M2 내 주문 목록 | 구매자 주문 전체를 주문상품과 함께 한 번에(주문 9,213건 구매자 159ms) | 주문만 페이징 + 주문상품 batch fetch. 응답 `List` → `Page` |
 | M4 판매자/관리자 배송 목록 | 판매자 배송 전체(최대 5.4만 건), 관리자는 94만 건 전체 | 페이징. 응답 `List` → `Page` |
 | M9 지갑/수익/결제 이력 | `findByWalletId`, `findByBuyerId` 가 정렬·페이징 없이 전체 반환. 인덱스(FK)는 있음 | `Pageable` + `(wallet_id, id)` 정렬 |
 | M1 카테고리 목록 count | 목록 요청마다 50만 건 count(75~140ms) | count 캐시, 또는 `Slice`(totalElements/totalPages 없어짐) |
 
 ## 측정했지만 효과가 없어 적용하지 않음
 
-- **M2 `(buyer_id, created_at)` 인덱스**: 빨라지지 않고 주문이 많은 구매자는 느려짐 → [M2-my-orders.md](M2-my-orders.md)
 - **M5 정리 DELETE 조건 변경**: 실제 DELETE 계획/시간이 전후 같음 → [M5-outbox.md](M5-outbox.md)
 - **H3 FULLTEXT(ngram)**: 흔한 키워드에서 10~20배 느려짐 → [H3-product-search.md](H3-product-search.md)
 

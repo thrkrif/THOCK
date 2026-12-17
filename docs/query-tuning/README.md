@@ -22,7 +22,8 @@
 | 내 주문 목록 `GET /orders` | 210ms | 42ms | 5.1배 | (간접) |
 
 - 전 = `dev` 브랜치 코드(`3b5f5fc`) + 기존 인덱스, 후 = 이 브랜치 코드 + 새 인덱스. 두 번 모두 실패율 0%
-- `(간접)` 표시한 두 API(내 주문 목록, 기본 상품 목록)는 이번에 해당 쿼리를 바꾸지 않았다(M2 미적용, 기본 목록은 원래 `id DESC`).
+- `(간접)` 표시한 두 API(내 주문 목록, 기본 상품 목록)는 이 측정 시점에 해당 쿼리를 바꾸지 않았다(기본 목록은 원래 `id DESC`).
+  내 주문 목록은 이후 페이징 + 인덱스를 적용했다(쿼리 기준 166ms → 1.3ms, [M2](M2-my-orders.md)). 위 표의 42ms 는 적용 전 값이다.
   빨라진 것은 같은 DB 를 쓰는 배경 쿼리(10초마다 도는 메트릭 풀스캔 등)와 다른 API 의 풀스캔이 줄어든 간접 효과다
 
 ### 배치/스케줄러
@@ -143,10 +144,10 @@ mysqldumpslow -s t -t 30 slow-baseline.log      # 총 시간 순 상위 패턴
 
 | 종류 | 항목 |
 |---|---|
-| 인덱스 추가 (Flyway: market V4~V6, product V6~V8) | H1, H3, H4, M3, M4, M8 |
+| 인덱스 추가 (Flyway: market V4~V7, product V6~V8) | H1, H3, H4, M2, M3, M4, M8 |
 | 인덱스 추가 (엔티티 `@Index`, ddl-auto=update / 운영 수동 DDL) | H2, M6 |
-| 쿼리/비즈니스 로직 변경 | H1·M5 상태별 count 통합, H3 검색 실행 방식, M1 정렬/페이지 제한, M4 fetch join, M7 N+1 제거 |
-| 측정 후 적용하지 않음 | H3 FULLTEXT, M2 인덱스, M5 정리 DELETE 변경 |
+| 쿼리/비즈니스 로직 변경 | H1·M5 상태별 count 통합, H3 검색 실행 방식, M1 정렬/페이지 제한, M2 페이징(응답 `Page`), M4 fetch join, M7 N+1 제거 |
+| 측정 후 적용하지 않음 | H3 FULLTEXT, M5 정리 DELETE 변경 |
 
 인덱스는 한 번에 넣지 않고 쿼리마다 전/후를 쟀다. 같은 데이터로 비교하려고 새 인덱스를 지우지 않고
 `ALTER TABLE … ALTER INDEX … INVISIBLE/VISIBLE` 로 옵티마이저에서만 숨겼다 켰다(`scripts/toggle-indexes.sh`).
@@ -173,7 +174,7 @@ mysqldumpslow -s t -t 30 slow-baseline.log      # 총 시간 순 상위 패턴
 | [H3-product-search.md](H3-product-search.md) | 상품 검색, FULLTEXT 를 버린 이유 |
 | [H4-seller-products.md](H4-seller-products.md) | 판매자 상품 목록 |
 | [M1-product-paging.md](M1-product-paging.md) | 페이지 크기/정렬 제한 |
-| [M2-my-orders.md](M2-my-orders.md) | 내 주문 목록 (인덱스 효과 없음) |
+| [M2-my-orders.md](M2-my-orders.md) | 내 주문 목록 (페이징 + 인덱스) |
 | [M3-M4-orders-batch-and-shipments.md](M3-M4-orders-batch-and-shipments.md) | 자동 구매 확정, 판매자 배송 목록 |
 | [M5-outbox.md](M5-outbox.md) | Outbox 집계/정리 |
 | [M6-M7-settlement.md](M6-M7-settlement.md) | 정산 인덱스, 대사 N+1 |

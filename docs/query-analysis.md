@@ -1,7 +1,7 @@
 # 쿼리 성능 정적 분석 결과
 
 코드와 DDL만 읽고 내린 추론입니다(작성 당시). 실제로 서버를 띄워 슬로우 로그와 EXPLAIN 으로 검증하고 개선한 결과는 [query-tuning/README.md](query-tuning/README.md)에 있습니다.
-추론과 실측이 달랐던 항목(H3, M2, M5)은 각 문서에 이유를 적었습니다.
+추론과 실측이 달랐던 항목(H3, M5, 그리고 인덱스만으로는 효과가 없던 M2)은 각 문서에 이유를 적었습니다.
 
 ## 전제
 
@@ -26,7 +26,7 @@
 **중간**
 
 - [x] M1 상품 목록 페이징/정렬 제한 (count 비용은 남음) → [M1](query-tuning/M1-product-paging.md)
-- [ ] M2 내 주문 목록 페이징 + `(buyer_id, created_at)` 인덱스 — 인덱스는 측정 결과 효과 없어 미적용, 페이징은 응답 형식 변경이라 보류 → [M2](query-tuning/M2-my-orders.md)
+- [x] M2 내 주문 목록 페이징 + `(buyer_id, created_at)` 인덱스 — 인덱스만으로는 효과 없었고, 페이징과 함께 적용해 166ms → 1.3ms. 응답 `List` → `Page` → [M2](query-tuning/M2-my-orders.md)
 - [x] M3 `market_order_items (state, delivered_at)` 인덱스 → [M3](query-tuning/M3-M4-orders-batch-and-shipments.md)
 - [x] M4 `market_shipments (seller_id, created_at)` 인덱스 + fetch join (페이징은 보류) → [M4](query-tuning/M3-M4-orders-batch-and-shipments.md)
 - [x] M5 Outbox 쿼리 정리 — count 통합만 적용. 정리 DELETE 변경은 효과 없어 되돌림, `DEAD` 상태는 보류 → [M5](query-tuning/M5-outbox.md)
