@@ -2,11 +2,12 @@ package com.thock.back.market.app;
 
 import com.thock.back.global.exception.CustomException;
 import com.thock.back.global.exception.ErrorCode;
-import java.util.List;
 import com.thock.back.market.domain.Order;
 import com.thock.back.market.in.dto.res.OrderDetailResponse;
 import com.thock.back.market.out.repository.OrderRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,12 +24,9 @@ public class OrderService {
      * 내 주문 목록 조회
      */
     @Transactional(readOnly = true)
-    public List<OrderDetailResponse> getMyOrders(Long memberId) {
-        List<Order> orders = orderRepository.findByBuyerIdWithItemsOrderByCreatedAtDesc(memberId);
-
-        return orders.stream()
-                .map(OrderDetailResponse::from)
-                .toList();
+    public Page<OrderDetailResponse> getMyOrders(Long memberId, Pageable pageable) {
+        return orderRepository.findByBuyerId(memberId, pageable)
+                .map(OrderDetailResponse::from);
     }
 
     /**
