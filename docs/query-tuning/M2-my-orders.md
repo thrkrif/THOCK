@@ -71,6 +71,38 @@ Page<Order> findByBuyerId(@Param("buyerId") Long buyerId, Pageable pageable);
 | 오래된순 `LIMIT 0,10` | ref | idx_orders_buyer_created | (filesort 없음) |
 | count | ref | idx_orders_buyer_created | Using index |
 
+### 전 쿼리의 `distinct` 는 얼마였나
+
+전 쿼리의 `select distinct o` 는 Hibernate 5 시절 관례다. 컬렉션 fetch join 은 주문상품 수만큼 같은 주문 행을 돌려줘서,
+Hibernate 5 에서는 `distinct` 로 중복 주문 객체를 없앴다. 이 프로젝트는 Hibernate 6.6 이라 fetch join 중복을 메모리에서 자동으로 없앤다.
+그래서 `distinct` 는 SQL 에 `DISTINCT` 를 붙이는 일만 했다. 조인 결과는 행마다 주문상품 id 가 달라 원래 중복이 없다.
+그런데도 MySQL 은 중복을 확인하려고 임시 테이블을 만들었다(`Using temporary`, `Temporary table with deduplication` 12,263행).
+
+`distinct` 만 뺀 쿼리를 같은 방법(21번 실행, 첫 실행 제외 중앙값)으로 쟀다. 같은 세션에서 두 번 돌린 범위다.
+위 표와 측정 시점이 달라서 `distinct` 포함 쿼리도 다시 쟀다.
+
+| 전 쿼리 | 구매자 100 (주문 475건) | 구매자 4 (주문 9,213건) |
+|---|---|---|
+| `distinct` 포함, 인덱스 없음 | 4.70~4.72ms | 159.88~164.69ms |
+| `distinct` 제거, 인덱스 없음 | 2.88~3.02ms | 169.55~170.25ms |
+| `distinct` 포함, 인덱스 추가 | 4.44~4.78ms | 229.65~233.66ms |
+| `distinct` 제거, 인덱스 추가 | 2.87~3.10ms | 199.80~199.98ms |
+
+`distinct` 를 빼면 실행 계획에서 `Using temporary` 가 사라진다.
+
+| 쿼리 (`buyer_id = 4`) | key | Extra |
+|---|---|---|
+| `distinct` 포함, 인덱스 없음 | uk_orders_buyer_id_idempotency_key | Using temporary; Using filesort |
+| `distinct` 제거, 인덱스 없음 | uk_orders_buyer_id_idempotency_key | Using filesort |
+| `distinct` 포함, 인덱스 추가 | idx_orders_buyer_created | Backward index scan; Using temporary |
+| `distinct` 제거, 인덱스 추가 | idx_orders_buyer_created | Backward index scan |
+
+- 주문이 적은 구매자는 `distinct` 를 빼서 약 4.7ms → 3.0ms(약 −37%) 가 됐다. 임시 테이블 비용이 전체에서 차지하는 몫이 컸다
+- 주문 9,213건 구매자는 거의 그대로였다(인덱스 없음 160~165 → 170ms, 인덱스 추가 230 → 200ms). 시간 대부분이
+  주문 9,213건 읽기, 주문상품 9,213번 조회, 12,263행 반환에 들어가서 임시 테이블을 없애도 크게 줄지 않는다
+- 결론: `distinct` 는 불필요한 비용이었지만 느린 원인은 아니었다. 큰 구매자를 빠르게 만든 것은 페이징(10건만 읽기)이다.
+  지금 쿼리는 fetch join 도 `distinct` 도 쓰지 않는다
+
 ## 4. 남은 한계
 
 - offset 페이징이라 뒤 페이지일수록 앞 행을 건너뛰는 비용이 든다. 901번째 페이지가 14ms 다.
@@ -96,6 +128,11 @@ CREATE INDEX idx_orders_buyer_created ON market_orders (buyer_id, created_at);
 EXPLAIN SELECT * FROM market_orders WHERE buyer_id = 4 ORDER BY created_at DESC, id DESC LIMIT 0, 10;
 EXPLAIN SELECT count(id) FROM market_orders WHERE buyer_id = 4;
 SELECT * FROM market_order_items WHERE order_id IN (/* 첫 페이지 주문 10건 */);
+
+-- 전 쿼리에서 distinct 만 뺀 것. 인덱스 없음 비교는 IGNORE INDEX (idx_orders_buyer_created)
+EXPLAIN ANALYZE SELECT o.*, i.* FROM market_orders o
+  LEFT JOIN market_order_items i ON i.order_id = o.id
+  WHERE o.buyer_id = 4 ORDER BY o.created_at DESC;
 
 -- 시간 측정: 같은 문장 21번 실행 후
 SET profiling_history_size = 100; SET profiling = 1;
