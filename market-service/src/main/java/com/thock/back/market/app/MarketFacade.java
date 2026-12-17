@@ -9,6 +9,8 @@ import com.thock.back.market.in.dto.res.OrderCreateResponse;
 import com.thock.back.market.in.dto.res.OrderDetailResponse;
 import com.thock.back.shared.market.domain.CancelReasonType;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -106,8 +108,8 @@ public class MarketFacade {
     }
 
     @Transactional(readOnly = true)
-    public List<OrderDetailResponse> getMyOrders(Long memberId) {
-        return orderService.getMyOrders(memberId);
+    public Page<OrderDetailResponse> getMyOrders(Long memberId, Pageable pageable) {
+        return orderService.getMyOrders(memberId, pageable);
     }
 
     @Transactional(readOnly = true)
