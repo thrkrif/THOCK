@@ -3,6 +3,11 @@ name: CI
 on:
   pull_request:
     branches: [ "main", "dev" ]
+    # 문서만 바뀐 PR 은 빌드·테스트를 건너뛴다. 코드와 함께 바뀌면 그대로 실행된다
+    # (dev/main 에 build-test 를 필수 체크로 건 브랜치 보호가 없어서, 체크가 안 생겨도 머지가 막히지 않는다)
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
 
 # 같은 PR 에 새 커밋이 오면 이전 실행은 취소한다
 concurrency:
