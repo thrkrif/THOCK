@@ -9,8 +9,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Validate PR title
+        # PR 제목은 사용자 입력이므로 ${{ }} 를 스크립트에 직접 넣지 않고 env 로 전달한다 (스크립트 인젝션 방지)
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
         run: |
-          TITLE="${{ github.event.pull_request.title }}"
           echo "PR Title: $TITLE"
           
           # 예) [FEAT] #1 회원가입 기능 구현 
@@ -46,10 +48,11 @@ jobs:
           echo "✅ PR 제목이 규칙을 만족합니다!"
 
       - name: Validate branch name
-        # main으로 머지하는 PR은 브랜치명 검증 스킵
-        if: github.base_ref != 'main'
+        # dev -> main 릴리즈 PR 만 브랜치명 검증 스킵 (그 외 main 대상 PR 은 hotfix/* 등 규칙을 따라야 한다)
+        if: ${{ !(github.base_ref == 'main' && github.head_ref == 'dev') }}
+        env:
+          BRANCH: ${{ github.head_ref }}
         run: |
-          BRANCH="${{ github.head_ref }}"
           echo "Branch: $BRANCH"
           
           # type/이슈번호-도메인-작업요약 형식
