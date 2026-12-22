@@ -15,3 +15,11 @@ sonar {
         property 'sonar.exclusions', '**/build/**,**/generated/**'
     }
 }
+
+// 로컬 개발 시 Gradle 을 실행하면 .githooks (commit-msg 검증)를 자동으로 활성화한다. CI 에서는 건너뛴다.
+if (System.getenv('CI') == null && file('.git').exists() && file('.githooks').isDirectory()) {
+    providers.exec {
+        commandLine 'git', 'config', 'core.hooksPath', '.githooks'
+        ignoreExitValue = true
+    }.result.get()
+}

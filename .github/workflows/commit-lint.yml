@@ -15,9 +15,12 @@ jobs:
 
       - name: Get commit messages
         id: get-commits
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           # PR의 모든 커밋 메시지 가져오기
-          git log --format=%s ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }} > commits.txt
+          git log --format=%s "$BASE_SHA..$HEAD_SHA" > commits.txt
           cat commits.txt
 
       - name: Validate commit messages
