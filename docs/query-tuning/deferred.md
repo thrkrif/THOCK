@@ -4,9 +4,9 @@
 
 | 항목 | 지금 | 필요한 변경 |
 |---|---|---|
-| M4 판매자/관리자 배송 목록 | 판매자 배송 전체(최대 5.4만 건), 관리자는 94만 건 전체 | 페이징. 응답 `List` → `Page` |
 | M9 지갑/수익/결제 이력 | `findByWalletId`, `findByBuyerId` 가 정렬·페이징 없이 전체 반환. 인덱스(FK)는 있음 | `Pageable` + `(wallet_id, id)` 정렬 |
 | M1 카테고리 목록 count | 목록 요청마다 50만 건 count(75~140ms) | count 캐시, 또는 `Slice`(totalElements/totalPages 없어짐) |
+| M4 관리자 배송 목록 count | 페이지 요청마다 94만 건 count(73ms) | M1 과 같음 |
 
 ## 측정했지만 효과가 없어 적용하지 않음
 
