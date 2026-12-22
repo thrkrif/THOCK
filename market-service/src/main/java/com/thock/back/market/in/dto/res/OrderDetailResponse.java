@@ -4,10 +4,12 @@ import com.thock.back.market.domain.Order;
 import com.thock.back.market.domain.OrderItem;
 import com.thock.back.market.domain.OrderItemState;
 import com.thock.back.market.domain.OrderState;
+import com.thock.back.market.shipping.out.ShipmentTracking;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 public record OrderDetailResponse (
         @Schema(description = "주문 ID", example = "1")
@@ -48,7 +50,13 @@ public record OrderDetailResponse (
 )
 {
 
+    /** 주문 목록용. 배송 정보(택배사·송장번호)는 비워 둔다. */
     public static OrderDetailResponse from(Order order) {
+        return from(order, Map.of());
+    }
+
+    /** 주문 상세용. trackings: 주문상품 id → 배송 추적 정보(배송 등록 전이면 없음). */
+    public static OrderDetailResponse from(Order order, Map<Long, ShipmentTracking> trackings) {
         return new OrderDetailResponse(
                 order.getId(),
                 order.getOrderNumber(),
@@ -62,7 +70,7 @@ public record OrderDetailResponse (
                 order.getCreatedAt(),
                 order.getPaymentDate(),
                 order.getItems().stream()
-                        .map(OrderItemDto::from)
+                        .map(item -> OrderItemDto.from(item, trackings.get(item.getId())))
                         .toList());
     }
 
@@ -92,10 +100,16 @@ public record OrderDetailResponse (
             OrderItemState state,
 
             @Schema(description = "총 판매가 (수량 × 판매가)", example = "240000")
-            Long totalSalePrice
+            Long totalSalePrice,
+
+            @Schema(description = "택배사 (주문 상세에서만, 배송 등록 전이면 null)", example = "CJ대한통운")
+            String carrier,
+
+            @Schema(description = "송장번호 (주문 상세에서만, 배송 등록 전이면 null)", example = "640000000001")
+            String trackingNumber
     )
     {
-        public static OrderItemDto from(OrderItem item) {
+        public static OrderItemDto from(OrderItem item, ShipmentTracking tracking) {
             return new OrderItemDto(
                     item.getId(),
                     item.getProductId(),
@@ -105,7 +119,9 @@ public record OrderDetailResponse (
                     item.getSalePrice(),
                     item.getQuantity(),
                     item.getState(),
-                    item.getTotalSalePrice()
+                    item.getTotalSalePrice(),
+                    tracking == null ? null : tracking.carrier(),
+                    tracking == null ? null : tracking.trackingNumber()
                     );
         }
     }

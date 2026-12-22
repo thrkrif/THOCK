@@ -12,10 +12,10 @@ import com.thock.back.market.shipping.out.ShippingOrderItemRepository;
 import com.thock.back.market.shipping.out.ShipmentRepository;
 import com.thock.back.shared.member.domain.MemberRole;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
-import java.util.List;
 
 @Service
 @RequiredArgsConstructor
@@ -69,13 +69,13 @@ public class ShippingService {
     }
 
     @Transactional(readOnly = true)
-    public List<ShipmentResponse> findMine(Long memberId, MemberRole role) {
-        List<Shipment> shipments = role == MemberRole.ADMIN
-                ? shipmentRepository.findAllByOrderByCreatedAtDesc()
-                : role == MemberRole.SELLER
-                ? shipmentRepository.findBySellerIdOrderByCreatedAtDesc(memberId)
-                : shipmentRepository.findByBuyerId(memberId);
-        return shipments.stream().map(ShipmentResponse::from).toList();
+    public Page<ShipmentResponse> findMine(Long memberId, MemberRole role, Pageable pageable) {
+        // 배송 목록은 판매자(본인 판매분)·관리자(전체)용이다. 구매자는 주문 상세에서 택배사·송장번호를 본다.
+        requireSellerOrAdmin(role);
+        Page<Shipment> shipments = role == MemberRole.ADMIN
+                ? shipmentRepository.findAllWithOrder(pageable)
+                : shipmentRepository.findBySellerId(memberId, pageable);
+        return shipments.map(ShipmentResponse::from);
     }
 
     @Transactional(readOnly = true)

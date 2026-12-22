@@ -21,7 +21,10 @@ import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "market_shipments",
-        indexes = @Index(name = "idx_shipments_seller_created", columnList = "seller_id, created_at"))  // 판매자 배송 목록 (V6)
+        indexes = {
+                @Index(name = "idx_shipments_seller_created", columnList = "seller_id, created_at"), // 판매자 배송 목록 (V6)
+                @Index(name = "idx_shipments_created", columnList = "created_at")                    // 관리자 배송 목록 (V8)
+        })
 @Getter
 @NoArgsConstructor
 public class Shipment extends BaseIdAndTime {
