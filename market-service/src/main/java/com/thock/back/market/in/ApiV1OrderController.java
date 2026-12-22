@@ -10,7 +10,7 @@ import com.thock.back.market.in.dto.req.OrderItemsCancelRequest;
 import com.thock.back.market.in.dto.req.OrderItemsConfirmRequest;
 import com.thock.back.market.in.dto.res.OrderCreateResponse;
 import com.thock.back.market.in.dto.res.OrderDetailResponse;
-import com.thock.back.market.in.support.OrderPageables;
+import com.thock.back.market.in.support.CreatedAtPageables;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
@@ -57,7 +57,7 @@ public class ApiV1OrderController {
             @ParameterObject @PageableDefault(size = 10, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
         Long memberId = user.memberId();
         log.info("Market Order API : getMyOrders / memberId = {}, page = {}", memberId, pageable.getPageNumber());
-        Page<OrderDetailResponse> orders = marketFacade.getMyOrders(memberId, OrderPageables.withAllowedSort(pageable));
+        Page<OrderDetailResponse> orders = marketFacade.getMyOrders(memberId, CreatedAtPageables.withAllowedSort(pageable));
         return ResponseEntity.ok(orders);
     }
 

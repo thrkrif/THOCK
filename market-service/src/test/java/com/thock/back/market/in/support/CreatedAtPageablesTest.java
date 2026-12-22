@@ -7,11 +7,11 @@ import org.springframework.data.domain.Sort;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-class OrderPageablesTest {
+class CreatedAtPageablesTest {
 
     @Test
     void 최신순_요청은_createdAt_id_내림차순() {
-        Pageable result = OrderPageables.withAllowedSort(
+        Pageable result = CreatedAtPageables.withAllowedSort(
                 PageRequest.of(2, 10, Sort.by(Sort.Direction.DESC, "createdAt")));
 
         assertThat(result.getPageNumber()).isEqualTo(2);
@@ -21,7 +21,7 @@ class OrderPageablesTest {
 
     @Test
     void 오래된순_요청은_createdAt_id_오름차순() {
-        Pageable result = OrderPageables.withAllowedSort(
+        Pageable result = CreatedAtPageables.withAllowedSort(
                 PageRequest.of(0, 10, Sort.by(Sort.Direction.ASC, "createdAt")));
 
         assertThat(result.getSort()).isEqualTo(Sort.by(Sort.Direction.ASC, "createdAt", "id"));
@@ -29,7 +29,7 @@ class OrderPageablesTest {
 
     @Test
     void 허용하지_않은_정렬은_최신순으로_바꾼다() {
-        Pageable result = OrderPageables.withAllowedSort(
+        Pageable result = CreatedAtPageables.withAllowedSort(
                 PageRequest.of(0, 10, Sort.by(Sort.Direction.ASC, "totalSalePrice")));
 
         assertThat(result.getSort()).isEqualTo(Sort.by(Sort.Direction.DESC, "createdAt", "id"));
@@ -37,8 +37,8 @@ class OrderPageablesTest {
 
     @Test
     void 페이지_크기는_최대값으로_제한한다() {
-        Pageable result = OrderPageables.withAllowedSort(PageRequest.of(0, 2000));
+        Pageable result = CreatedAtPageables.withAllowedSort(PageRequest.of(0, 2000));
 
-        assertThat(result.getPageSize()).isEqualTo(OrderPageables.MAX_PAGE_SIZE);
+        assertThat(result.getPageSize()).isEqualTo(CreatedAtPageables.MAX_PAGE_SIZE);
     }
 }
