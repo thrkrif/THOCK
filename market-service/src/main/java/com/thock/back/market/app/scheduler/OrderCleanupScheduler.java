@@ -3,15 +3,11 @@ package com.thock.back.market.app.scheduler;
 import com.thock.back.market.domain.Order;
 import com.thock.back.market.domain.OrderState;
 import com.thock.back.market.out.repository.OrderRepository;
-import com.thock.back.shared.market.dto.OrderDeleteRequestDto;
-import com.thock.back.shared.market.event.MarketOrderDeletedEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -22,7 +18,7 @@ import java.util.List;
 public class OrderCleanupScheduler {
 
     private final OrderRepository orderRepository;
-    private final ApplicationEventPublisher eventPublisher;
+    private final OrderCleanupWorker orderCleanupWorker;
 
     @Value("${market.order.cleanup-retention-days:30}")
     private int cleanupRetentionDays;
@@ -33,7 +29,6 @@ public class OrderCleanupScheduler {
      * Payment는 REQUESTED 혹은 PG_PENDING 상태로 남아있음
      */
     @Scheduled(cron = "${market.order.cleanup-cron:0 0 3 * * *}") // 기본: 매일 새벽 3시 실행
-    @Transactional
     public void cleanupCancelledOrders() {
         LocalDateTime cutoffDate = LocalDateTime.now().minusDays(cleanupRetentionDays);
 
@@ -51,17 +46,9 @@ public class OrderCleanupScheduler {
 
         for (Order order : expiredOrders) {
             try {
-                // Payment 모듈에 삭제 알림 이벤트 발행
-                eventPublisher.publishEvent(
-                        new MarketOrderDeletedEvent(new OrderDeleteRequestDto(order.getOrderNumber()))
-                );
-
-                // 주문 삭제
-                orderRepository.delete(order);
+                orderCleanupWorker.cleanupOne(order.getId(), cutoffDate);
 
                 successCount++;
-                log.debug("🗑️ 주문 삭제 완료: orderId={}, orderNumber={}",
-                        order.getId(), order.getOrderNumber());
 
             } catch (Exception e) {
                 failCount++;

@@ -1,25 +1,22 @@
 package com.thock.back.market.app;
 
 import com.thock.back.market.app.scheduler.OrderCleanupScheduler;
+import com.thock.back.market.app.scheduler.OrderCleanupWorker;
 import com.thock.back.market.domain.Order;
 import com.thock.back.market.domain.OrderState;
 import com.thock.back.market.out.repository.OrderRepository;
-import com.thock.back.shared.market.event.MarketOrderDeletedEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.context.ApplicationEventPublisher;
 
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
 
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
@@ -31,7 +28,7 @@ class OrderCleanupSchedulerTest {
     private OrderRepository orderRepository;
 
     @Mock
-    private ApplicationEventPublisher eventPublisher;
+    private OrderCleanupWorker orderCleanupWorker;
 
     @InjectMocks
     private OrderCleanupScheduler orderCleanupScheduler;
@@ -48,7 +45,6 @@ class OrderCleanupSchedulerTest {
     void cleanupCancelledOrders_deletesExpiredOrdersAndPublishesEvent() {
         // given
         when(cancelledOrder.getId()).thenReturn(1L);
-        when(cancelledOrder.getOrderNumber()).thenReturn("ORDER-20250101-ABC123");
         when(orderRepository.findByStateAndCancelDateBefore(
                 eq(OrderState.CANCELLED), any(LocalDateTime.class)))
                 .thenReturn(List.of(cancelledOrder));
@@ -57,14 +53,7 @@ class OrderCleanupSchedulerTest {
         orderCleanupScheduler.cleanupCancelledOrders();
 
         // then
-        verify(orderRepository).delete(cancelledOrder);
-
-        ArgumentCaptor<MarketOrderDeletedEvent> eventCaptor =
-                ArgumentCaptor.forClass(MarketOrderDeletedEvent.class);
-        verify(eventPublisher).publishEvent(eventCaptor.capture());
-
-        MarketOrderDeletedEvent event = eventCaptor.getValue();
-        assertThat(event.dto().orderNumber()).isEqualTo("ORDER-20250101-ABC123");
+        verify(orderCleanupWorker).cleanupOne(eq(1L), any(LocalDateTime.class));
     }
 
     @Test
@@ -79,8 +68,7 @@ class OrderCleanupSchedulerTest {
         orderCleanupScheduler.cleanupCancelledOrders();
 
         // then
-        verify(orderRepository, never()).delete(any());
-        verify(eventPublisher, never()).publishEvent(any());
+        verify(orderCleanupWorker, never()).cleanupOne(any(), any());
     }
 
     @Test
@@ -90,9 +78,7 @@ class OrderCleanupSchedulerTest {
         Order order1 = mock(Order.class);
         Order order2 = mock(Order.class);
         when(order1.getId()).thenReturn(1L);
-        when(order1.getOrderNumber()).thenReturn("ORDER-001");
         when(order2.getId()).thenReturn(2L);
-        when(order2.getOrderNumber()).thenReturn("ORDER-002");
 
         when(orderRepository.findByStateAndCancelDateBefore(
                 eq(OrderState.CANCELLED), any(LocalDateTime.class)))
@@ -102,9 +88,8 @@ class OrderCleanupSchedulerTest {
         orderCleanupScheduler.cleanupCancelledOrders();
 
         // then
-        verify(orderRepository).delete(order1);
-        verify(orderRepository).delete(order2);
-        verify(eventPublisher, times(2)).publishEvent(any(MarketOrderDeletedEvent.class));
+        verify(orderCleanupWorker).cleanupOne(eq(1L), any(LocalDateTime.class));
+        verify(orderCleanupWorker).cleanupOne(eq(2L), any(LocalDateTime.class));
     }
 
     @Test
@@ -114,24 +99,21 @@ class OrderCleanupSchedulerTest {
         Order order1 = mock(Order.class);
         Order order2 = mock(Order.class);
         when(order1.getId()).thenReturn(1L);
-        when(order1.getOrderNumber()).thenReturn("ORDER-001");
         when(order2.getId()).thenReturn(2L);
-        when(order2.getOrderNumber()).thenReturn("ORDER-002");
 
         when(orderRepository.findByStateAndCancelDateBefore(
                 eq(OrderState.CANCELLED), any(LocalDateTime.class)))
                 .thenReturn(List.of(order1, order2));
 
-        // order1 삭제 시 예외 발생
-        doThrow(new RuntimeException("DB error")).when(orderRepository).delete(order1);
+        // order1 정리 시 예외 발생
+        doThrow(new RuntimeException("DB error")).when(orderCleanupWorker)
+                .cleanupOne(eq(1L), any(LocalDateTime.class));
 
         // when
         orderCleanupScheduler.cleanupCancelledOrders();
 
         // then
-        verify(orderRepository).delete(order1);
-        verify(orderRepository).delete(order2);
-        // order2는 정상 삭제되므로 이벤트 발행됨
-        verify(eventPublisher, times(2)).publishEvent(any(MarketOrderDeletedEvent.class));
+        verify(orderCleanupWorker).cleanupOne(eq(1L), any(LocalDateTime.class));
+        verify(orderCleanupWorker).cleanupOne(eq(2L), any(LocalDateTime.class));
     }
 }
