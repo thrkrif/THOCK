@@ -34,7 +34,7 @@ Spring Cloud Gateway가 요청을 라우팅합니다. 주요 도메인 과제는
 ./gradlew :market-service:build                   # 단일 모듈 빌드
 ./gradlew test                                    # 전체 모듈 테스트 실행
 ./gradlew :market-service:test                    # 단일 모듈 테스트 실행
-./gradlew :market-service:test --tests "*.OrderCleanupSchedulerTest"   # 단일 테스트 클래스 실행
+./gradlew :market-service:test --tests "*.OrderRepositoryPagingTest"   # 단일 테스트 클래스 실행
 ./gradlew :market-service:bootRun                 # 단일 서비스 로컬 실행
 ```
 

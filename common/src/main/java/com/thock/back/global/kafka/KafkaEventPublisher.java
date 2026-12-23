@@ -50,8 +50,6 @@ public class KafkaEventPublisher {
             return KafkaTopics.PAYMENT_REFUND_COMPLETED;
         } else if (event instanceof MarketOrderBeforePaymentCanceledEvent) {
             return KafkaTopics.MARKET_ORDER_BEFORE_PAYMENT_REQUEST_CANCELED;
-        } else if (event instanceof MarketOrderDeletedEvent) {
-            return KafkaTopics.MARKET_ORDER_DELETED;
         } else if (event instanceof MarketOrderSettlementEvent) {
             return KafkaTopics.MARKET_ORDER_SETTLEMENT;
         } else if (event instanceof MarketOrderStockChangedEvent) {
