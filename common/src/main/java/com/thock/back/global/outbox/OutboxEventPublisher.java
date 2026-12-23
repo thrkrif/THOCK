@@ -7,7 +7,6 @@ import com.thock.back.global.outbox.entity.OutboxEvent;
 import com.thock.back.global.outbox.repository.OutboxEventRepository;
 import com.thock.back.shared.market.event.MarketMemberCreatedEvent;
 import com.thock.back.shared.market.event.MarketOrderBeforePaymentCanceledEvent;
-import com.thock.back.shared.market.event.MarketOrderDeletedEvent;
 import com.thock.back.shared.market.event.MarketOrderPaymentCompletedEvent;
 import com.thock.back.shared.market.event.MarketOrderPaymentRequestCanceledEvent;
 import com.thock.back.shared.market.event.MarketOrderPaymentRequestedEvent;
@@ -85,8 +84,6 @@ public class OutboxEventPublisher {
             return new OutboxEventMetadata("Settlement", String.valueOf(e.memberID()), KafkaTopics.SETTLEMENT_COMPLETED);
         } else if (event instanceof MarketOrderBeforePaymentCanceledEvent e) {
             return new OutboxEventMetadata("Order", e.dto().orderId(), KafkaTopics.MARKET_ORDER_BEFORE_PAYMENT_REQUEST_CANCELED);
-        } else if (event instanceof MarketOrderDeletedEvent e) {
-            return new OutboxEventMetadata("Order", e.dto().orderNumber(), KafkaTopics.MARKET_ORDER_DELETED);
         } else if (event instanceof MarketOrderSettlementEvent e) {
             return new OutboxEventMetadata(
                     "Order",
