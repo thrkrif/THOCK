@@ -65,8 +65,6 @@ market:
     timeout-check-interval-ms: 60000
     auto-confirm-days: 7
     auto-confirm-cron: "0 0 3 * * *"
-    cleanup-retention-days: 30
-    cleanup-cron: "0 0 3 * * *"
   retry:
     optimistic-lock:
       max-attempts: 3
