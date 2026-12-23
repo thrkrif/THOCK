@@ -46,8 +46,6 @@ import static jakarta.persistence.FetchType.LAZY;
         indexes = {
                 // 상태별 집계(메트릭), 결제 타임아웃 스케줄러 (V4)
                 @Index(name = "idx_orders_state_request_payment", columnList = "state, request_payment_date"),
-                // 취소 주문 정리 스케줄러 (V4)
-                @Index(name = "idx_orders_state_cancel_date", columnList = "state, cancel_date"),
                 // 내 주문 목록 페이징: buyer_id 조건 + created_at 정렬 (V7)
                 @Index(name = "idx_orders_buyer_created", columnList = "buyer_id, created_at")
         })
