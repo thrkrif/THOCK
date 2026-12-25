@@ -64,13 +64,13 @@ public class MarketFacade {
         }
 
         try {
-            // 2. 실제 주문 생성 (이 내부에서 @Transactional이 동작하여 새로운 트랜잭션 시작/종료)
+            // 2. 실제 주문 생성 (외부 API는 트랜잭션 밖에서 호출하고, 검증과 저장만 각각 짧은 트랜잭션으로 실행)
             return marketCreateOrderUseCase.createOrder(memberId, request, idempotencyKey);
         }
         // 동시 요청에 대한 중복 주문 생성 방지 - ex) 순간적으로 2번 클릭 or 여러 브라우저 띄워놓고 동시에 요청
         catch (DataIntegrityViolationException e) {
             // 3. DB 유니크 제약조건(멱등성 키 중복) 충돌 발생 시
-            // UseCase의 트랜잭션은 롤백되었지만, Facade는 트랜잭션 밖이므로 UnexpectedRollbackException 터질 일이 없음
+            // 저장 트랜잭션은 롤백되었지만, Facade는 트랜잭션 밖이므로 UnexpectedRollbackException 터질 일이 없음
             OrderCreateResponse retryExistingOrder = marketCreateOrderUseCase.findExistingOrderByIdempotencyKey(memberId, idempotencyKey);
 
             if (retryExistingOrder != null) {

@@ -2,38 +2,31 @@ package com.thock.back.market.app;
 
 import com.thock.back.global.exception.CustomException;
 import com.thock.back.global.exception.ErrorCode;
-import com.thock.back.market.config.OrderCreationConnectionDebugMarker;
-import com.thock.back.market.domain.*;
-import com.thock.back.market.coupon.app.CouponService;
 import com.thock.back.market.in.dto.req.OrderCreateRequest;
 import com.thock.back.market.in.dto.res.OrderCreateResponse;
 import com.thock.back.market.out.api.dto.ProductInfo;
-import com.thock.back.market.out.api.dto.WalletInfo;
-import com.thock.back.market.out.repository.CartRepository;
-import com.thock.back.market.out.repository.MarketMemberRepository;
-import com.thock.back.market.out.repository.OrderRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+/**
+ * 주문 생성 흐름을 조율한다.
+ * 외부 API(상품, 지갑)는 트랜잭션 밖에서 호출하고, DB 작업은 OrderCreationTransaction에 맡긴다.
+ * 여기에 @Transactional을 붙이면 API 응답을 기다리는 동안 커넥션을 점유하게 되므로 붙이지 않는다.
+ */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class MarketCreateOrderUseCase {
-    private final OrderRepository orderRepository;
-    private final MarketMemberRepository marketMemberRepository;
-    private final CartRepository cartRepository;
+    private final OrderCreationTransaction orderCreationTransaction;
     private final MarketSupport marketSupport; // 조회 전용
-    private final CouponService couponService;
 
-    // Facade에서 접근해야 하므로 public으로 열고 읽기 전용 트랜잭션 적용
-    @Transactional(readOnly = true)
+    // Facade에서 접근해야 하므로 public으로 연다
     public OrderCreateResponse findExistingOrderByIdempotencyKey(Long memberId, String idempotencyKey) {
         // 조회 시에는 키가 없으면 그냥 null 반환 (예외 X)
         String normalizedIdempotencyKey = normalizeIdempotencyKey(idempotencyKey);
@@ -41,65 +34,30 @@ public class MarketCreateOrderUseCase {
             return null;
         }
 
-        return orderRepository.findByBuyerIdAndIdempotencyKey(memberId, normalizedIdempotencyKey)
+        return orderCreationTransaction.findExistingOrder(memberId, normalizedIdempotencyKey)
                 .map(order -> {
                     log.info("멱등 키 재요청 감지: memberId={}, orderId={}, orderNumber={}",
-                            memberId, order.getId(), order.getOrderNumber());
+                            memberId, order.orderId(), order.orderNumber());
 
                     // TODO: 향후 Order 엔티티에 결제 금액을 캐싱하여 지갑(Wallet) 외부 API 호출 의존성 제거 고려
-                    WalletInfo wallet = marketSupport.getWallet(memberId);
-                    Long balance = wallet.getBalance();
-                    Long pgAmount = Math.max(0L, order.getTotalSalePrice() - balance);
-                    return OrderCreateResponse.from(order, pgAmount);
+                    Long balance = marketSupport.getWallet(memberId).getBalance();
+                    return order.withPgAmount(Math.max(0L, order.totalSalePrice() - balance));
                 })
                 .orElse(null);
     }
 
     // Facade에서 호출하는 실제 생성 로직
-    @Transactional
     public OrderCreateResponse createOrder(Long memberId, OrderCreateRequest request, String idempotencyKey) {
-        // TODO(debug): LazyConnectionDataSourceProxy 실제 커넥션 획득 시점 확인용 임시 마킹. 확인 끝나면 제거.
-        //  마킹 구간 안에서 실제로 DataSource#getConnection()이 호출되는 시점에만 [CONN-DEBUG] 로그가 찍힌다.
-        OrderCreationConnectionDebugMarker.mark();
-        try {
-            // 생성 진입점에서는 멱등성 키 필수 검증 (없으면 예외)
-            String normalizedIdempotencyKey = validateAndNormalizeIdempotencyKey(idempotencyKey);
+        // 생성 진입점에서는 멱등성 키 필수 검증 (없으면 예외)
+        String normalizedIdempotencyKey = validateAndNormalizeIdempotencyKey(idempotencyKey);
 
-            MarketMember buyer = getBuyerForUpdate(memberId);
-            validateNoPendingOrder(memberId);
+        List<Long> productIds = orderCreationTransaction.validateAndGetProductIds(memberId, request);
 
-            Cart cart = getCartByBuyer(buyer);
-            List<CartItem> selectedCartItems = getSelectedCartItems(cart, request.cartItemIds());
-            Map<Long, ProductInfo> productMap = getProductMap(selectedCartItems);
+        Map<Long, ProductInfo> productMap = marketSupport.getProducts(productIds).stream()
+                .collect(Collectors.toMap(ProductInfo::getId, Function.identity()));
+        Long balance = marketSupport.getWallet(memberId).getBalance();
 
-            Order order = createOrderAggregate(buyer, request, normalizedIdempotencyKey);
-            appendOrderItems(order, selectedCartItems, productMap);
-
-            Order savedOrder = orderRepository.saveAndFlush(order);
-
-            if (request.couponId() != null) {
-                long discount = couponService.apply(
-                        buyer.getId(), request.couponId(), savedOrder.getTotalSalePrice(), savedOrder.getOrderNumber());
-                savedOrder.applyCoupon(request.couponId(), discount);
-            }
-
-            WalletInfo wallet = marketSupport.getWallet(buyer.getId());
-            Long balance = wallet.getBalance();
-            Long pgAmount = Math.max(0L, savedOrder.getTotalSalePrice() - balance);
-
-            savedOrder.requestPayment(balance);
-
-            log.info("✅ 주문 생성 완료: orderId={}, orderNumber={}, buyerId={}, totalAmount={}, itemCount={}",
-                    savedOrder.getId(),
-                    savedOrder.getOrderNumber(),
-                    buyer.getId(),
-                    savedOrder.getTotalSalePrice(),
-                    savedOrder.getItems().size());
-
-            return OrderCreateResponse.from(savedOrder, pgAmount);
-        } finally {
-            OrderCreationConnectionDebugMarker.clear();
-        }
+        return orderCreationTransaction.saveOrder(memberId, request, normalizedIdempotencyKey, productMap, balance);
     }
 
     // 단순 정규화 (null 반환 허용 - 조회용)
@@ -117,87 +75,5 @@ public class MarketCreateOrderUseCase {
             throw new CustomException(ErrorCode.ORDER_IDEMPOTENCY_KEY_REQUIRED);
         }
         return normalized;
-    }
-
-    private MarketMember getBuyerForUpdate(Long memberId) {
-        return marketMemberRepository.findByIdForUpdate(memberId)
-                .orElseThrow(() -> new CustomException(ErrorCode.CART_USER_NOT_FOUND));
-    }
-
-    private void validateNoPendingOrder(Long memberId) {
-        if (orderRepository.existsByBuyerIdAndState(memberId, OrderState.PENDING_PAYMENT)) {
-            throw new CustomException(ErrorCode.ORDER_PENDING_EXISTS);
-        }
-    }
-
-    private Cart getCartByBuyer(MarketMember buyer) {
-        return cartRepository.findByBuyer(buyer)
-                .orElseThrow(() -> new CustomException(ErrorCode.CART_ITEM_NOT_FOUND));
-    }
-
-    private List<CartItem> getSelectedCartItems(Cart cart, List<Long> selectedCartItemIds) {
-        if (selectedCartItemIds == null || selectedCartItemIds.isEmpty()) {
-            throw new CustomException(ErrorCode.ORDER_NO_ITEMS_SELECTED);
-        }
-
-        List<CartItem> selectedCartItems = cart.getItems().stream()
-                .filter(item -> selectedCartItemIds.contains(item.getId()))
-                .toList();
-
-        if (selectedCartItems.isEmpty()) {
-            throw new CustomException(ErrorCode.CART_EMPTY);
-        }
-        return selectedCartItems;
-    }
-
-    private Map<Long, ProductInfo> getProductMap(List<CartItem> selectedCartItems) {
-        List<Long> productsId = selectedCartItems.stream()
-                .map(CartItem::getProductId)
-                .toList();
-
-        return marketSupport.getProducts(productsId).stream()
-                .collect(Collectors.toMap(ProductInfo::getId, Function.identity()));
-    }
-
-    private Order createOrderAggregate(MarketMember buyer, OrderCreateRequest request, String normalizedIdempotencyKey) {
-        Order order = new Order(
-                buyer,
-                new ShippingAddress(
-                        request.zipCode(),
-                        request.baseAddress(),
-                        request.detailAddress()
-                )
-        );
-        order.assignIdempotencyKey(normalizedIdempotencyKey);
-        return order;
-    }
-
-    private void appendOrderItems(Order order, List<CartItem> selectedCartItems, Map<Long, ProductInfo> productMap) {
-        for (CartItem cartItem : selectedCartItems) {
-            ProductInfo product = productMap.get(cartItem.getProductId());
-
-            if (product == null) {
-                log.warn("상품 정보를 찾을 수 없음: productId={}", cartItem.getProductId());
-                throw new CustomException(ErrorCode.CART_PRODUCT_INFO_NOT_FOUND);
-            }
-
-            if (product.getStock() < cartItem.getQuantity()) {
-                throw new CustomException(
-                        ErrorCode.CART_PRODUCT_OUT_OF_STOCK,
-                        String.format("%s 상품의 재고가 부족합니다. (필요: %d개, 재고: %d개)",
-                                product.getName(), cartItem.getQuantity(), product.getStock())
-                );
-            }
-
-            order.addItem(
-                    product.getSellerId(),
-                    product.getId(),
-                    product.getName(),
-                    product.getImageUrl(),
-                    product.getPrice(),
-                    product.getSalePrice(),
-                    cartItem.getQuantity()
-            );
-        }
     }
 }

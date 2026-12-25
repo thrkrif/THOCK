@@ -72,6 +72,11 @@ public record OrderCreateResponse (
         );
     }
 
+    public OrderCreateResponse withPgAmount(Long pgAmount) {
+        return new OrderCreateResponse(orderId, orderNumber, state, items, totalPrice, totalSalePrice,
+                totalDiscountAmount, pgAmount, zipCode, baseAddress, detailAddress, createdAt);
+    }
+
     @Schema(description = "주문 아이템 정보")
     public record OrderItemInfo (
             @Schema(description = "주문 아이템 ID", example = "1")
