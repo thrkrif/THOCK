@@ -5,6 +5,10 @@ import com.thock.back.global.exception.ErrorCode;
 import com.thock.back.market.domain.Order;
 import com.thock.back.market.domain.OrderItem;
 import com.thock.back.market.in.dto.res.OrderDetailResponse;
+import com.thock.back.market.in.dto.res.OrderSummaryResponse;
+import com.thock.back.market.out.repository.OrderItemName;
+import com.thock.back.market.out.repository.OrderItemRepository;
+import com.thock.back.market.out.repository.OrderListRow;
 import com.thock.back.market.out.repository.OrderRepository;
 import com.thock.back.market.shipping.out.ShipmentRepository;
 import com.thock.back.market.shipping.out.ShipmentTracking;
@@ -27,15 +31,25 @@ import java.util.stream.Collectors;
 public class OrderService {
 
     private final OrderRepository orderRepository;
+    private final OrderItemRepository orderItemRepository;
     private final ShipmentRepository shipmentRepository;
 
     /**
-     * 내 주문 목록 조회
+     * 내 주문 목록 조회. 목록 카드에 필요한 값만 읽는다(주문상품 전체는 상세 조회에서).
      */
     @Transactional(readOnly = true)
-    public Page<OrderDetailResponse> getMyOrders(Long memberId, Pageable pageable) {
-        return orderRepository.findByBuyerId(memberId, pageable)
-                .map(OrderDetailResponse::from);
+    public Page<OrderSummaryResponse> getMyOrders(Long memberId, Pageable pageable) {
+        Page<OrderListRow> orders = orderRepository.findListByBuyerId(memberId, pageable);
+        if (!orders.hasContent()) {
+            return orders.map(order -> OrderSummaryResponse.of(order, List.of()));
+        }
+
+        List<Long> orderIds = orders.getContent().stream().map(OrderListRow::orderId).toList();
+        Map<Long, List<String>> productNames = orderItemRepository.findNamesByOrderIds(orderIds).stream()
+                .collect(Collectors.groupingBy(OrderItemName::orderId,
+                        Collectors.mapping(OrderItemName::productName, Collectors.toList())));
+
+        return orders.map(order -> OrderSummaryResponse.of(order, productNames.getOrDefault(order.orderId(), List.of())));
     }
 
     /**

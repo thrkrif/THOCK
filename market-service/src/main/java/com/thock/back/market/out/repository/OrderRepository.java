@@ -15,12 +15,13 @@ import java.util.Optional;
 public interface OrderRepository extends JpaRepository<Order, Long> {
     Optional<Order> findByOrderNumber(String orderName);
 
-    // 내 주문 목록(M2): 주문만 페이지 크기로 끊어 읽고, 주문상품은 default_batch_fetch_size 로 한 번에 가져온다.
-    // 컬렉션 fetch join 은 LIMIT 을 DB 에서 걸 수 없어(메모리 페이징) 쓰지 않는다.
+    // 내 주문 목록(M2): 목록 카드에 필요한 컬럼만 페이지 크기로 끊어 읽는다. 상품명은 OrderItemRepository.findNamesByOrderIds 로 읽는다.
     // 정렬 (created_at, id) 는 idx_orders_buyer_created (buyer_id, created_at [, id]) 로 filesort 없이 처리된다.
-    // 파생 쿼리(findByBuyerId)는 market_members 를 LEFT JOIN 하므로 JPQL 로 FK(buyer_id)만 비교한다.
-    @Query("select o from Order o where o.buyer.id = :buyerId")
-    Page<Order> findByBuyerId(@Param("buyerId") Long buyerId, Pageable pageable);
+    // o.buyer.id 는 FK(buyer_id)만 비교하므로 market_members 를 조인하지 않는다.
+    @Query("select new com.thock.back.market.out.repository.OrderListRow(" +
+            "o.id, o.orderNumber, o.state, o.totalSalePrice, o.createdAt) " +
+            "from Order o where o.buyer.id = :buyerId")
+    Page<OrderListRow> findListByBuyerId(@Param("buyerId") Long buyerId, Pageable pageable);
 
     // 타임아웃 스케줄러용: 결제 요청 후 N분 경과한 미결제 주문 조회
     List<Order> findByStateAndRequestPaymentDateBefore(OrderState state, LocalDateTime before);

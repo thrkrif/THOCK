@@ -7,6 +7,7 @@ import com.thock.back.market.in.dto.req.OrderCreateRequest;
 import com.thock.back.market.in.dto.res.CartItemListResponse;
 import com.thock.back.market.in.dto.res.OrderCreateResponse;
 import com.thock.back.market.in.dto.res.OrderDetailResponse;
+import com.thock.back.market.in.dto.res.OrderSummaryResponse;
 import com.thock.back.shared.market.domain.CancelReasonType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -108,7 +109,7 @@ public class MarketFacade {
     }
 
     @Transactional(readOnly = true)
-    public Page<OrderDetailResponse> getMyOrders(Long memberId, Pageable pageable) {
+    public Page<OrderSummaryResponse> getMyOrders(Long memberId, Pageable pageable) {
         return orderService.getMyOrders(memberId, pageable);
     }
 

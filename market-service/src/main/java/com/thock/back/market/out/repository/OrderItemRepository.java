@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 
 public interface OrderItemRepository extends JpaRepository<OrderItem, Long> {
@@ -27,4 +28,10 @@ public interface OrderItemRepository extends JpaRepository<OrderItem, Long> {
             @Param("state") OrderItemState state,
             @Param("before") LocalDateTime before
     );
+
+    // 내 주문 목록(M2): 한 페이지 주문들의 상품명을 한 번에 읽는다. 주문마다 첫 행이 대표 상품이다.
+    // 정렬 (order_id, id) 는 order_id 인덱스 순서와 같다.
+    @Query("select new com.thock.back.market.out.repository.OrderItemName(i.order.id, i.productName) " +
+            "from OrderItem i where i.order.id in :orderIds order by i.order.id, i.id")
+    List<OrderItemName> findNamesByOrderIds(@Param("orderIds") Collection<Long> orderIds);
 }
