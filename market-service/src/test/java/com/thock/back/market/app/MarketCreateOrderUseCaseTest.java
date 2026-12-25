@@ -2,6 +2,7 @@ package com.thock.back.market.app;
 
 import com.thock.back.global.exception.CustomException;
 import com.thock.back.global.exception.ErrorCode;
+import com.thock.back.market.coupon.app.CouponService;
 import com.thock.back.market.domain.Cart;
 import com.thock.back.market.domain.MarketMember;
 import com.thock.back.market.domain.MarketPolicy;
@@ -14,11 +15,11 @@ import com.thock.back.market.out.api.dto.WalletInfo;
 import com.thock.back.market.out.repository.CartRepository;
 import com.thock.back.market.out.repository.MarketMemberRepository;
 import com.thock.back.market.out.repository.OrderRepository;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -37,7 +38,6 @@ import static org.mockito.Mockito.verify;
 @ExtendWith(MockitoExtension.class)
 class MarketCreateOrderUseCaseTest {
 
-    @InjectMocks
     private MarketCreateOrderUseCase marketCreateOrderUseCase;
 
     @Mock
@@ -53,7 +53,17 @@ class MarketCreateOrderUseCaseTest {
     private MarketSupport marketSupport;
 
     @Mock
+    private CouponService couponService;
+
+    @Mock
     private MarketMember buyer;
+
+    @BeforeEach
+    void setUp() {
+        marketCreateOrderUseCase = new MarketCreateOrderUseCase(
+                new OrderCreationTransaction(orderRepository, marketMemberRepository, cartRepository, couponService),
+                marketSupport);
+    }
 
     @Nested
     @DisplayName("주문 무한 생성 방지 테스트")
@@ -73,7 +83,7 @@ class MarketCreateOrderUseCaseTest {
                     "101호"
             );
 
-            given(marketMemberRepository.findByIdForUpdate(memberId)).willReturn(Optional.of(buyer));
+            given(marketMemberRepository.findById(memberId)).willReturn(Optional.of(buyer));
             given(orderRepository.existsByBuyerIdAndState(memberId, OrderState.PENDING_PAYMENT))
                     .willReturn(true); // 이미 미결제 주문 존재
 
@@ -101,7 +111,7 @@ class MarketCreateOrderUseCaseTest {
                     "101호"
             );
 
-            given(marketMemberRepository.findByIdForUpdate(memberId)).willReturn(Optional.of(buyer));
+            given(marketMemberRepository.findById(memberId)).willReturn(Optional.of(buyer));
             given(orderRepository.existsByBuyerIdAndState(memberId, OrderState.PENDING_PAYMENT))
                     .willReturn(false); // 미결제 주문 없음
             given(cartRepository.findByBuyer(buyer)).willReturn(Optional.empty());
@@ -131,7 +141,7 @@ class MarketCreateOrderUseCaseTest {
                     "101호"
             );
 
-            given(marketMemberRepository.findByIdForUpdate(memberId)).willReturn(Optional.of(buyer));
+            given(marketMemberRepository.findById(memberId)).willReturn(Optional.of(buyer));
 
             // 첫 번째 주문은 성공했다고 가정 (이미 PENDING_PAYMENT 상태)
             given(orderRepository.existsByBuyerIdAndState(memberId, OrderState.PENDING_PAYMENT))
@@ -200,11 +210,13 @@ class MarketCreateOrderUseCaseTest {
                     "ON_SALE"
             );
 
+            given(marketMemberRepository.findById(memberId)).willReturn(Optional.of(buyer));
             given(marketMemberRepository.findByIdForUpdate(memberId)).willReturn(Optional.of(buyer));
             given(orderRepository.existsByBuyerIdAndState(memberId, OrderState.PENDING_PAYMENT))
                     .willReturn(false);
             given(cartRepository.findByBuyer(buyer)).willReturn(Optional.of(cart));
             given(marketSupport.getProducts(List.of(10L))).willReturn(List.of(productInfo));
+            given(marketSupport.getWallet(memberId)).willReturn(new WalletInfo(0L));
             given(orderRepository.saveAndFlush(any(Order.class)))
                     .willThrow(new DataIntegrityViolationException("unique constraint violation"));
 
@@ -230,7 +242,7 @@ class MarketCreateOrderUseCaseTest {
                     "101호"
             );
 
-            given(marketMemberRepository.findByIdForUpdate(memberId)).willReturn(Optional.empty());
+            given(marketMemberRepository.findById(memberId)).willReturn(Optional.empty());
 
             // when & then
             assertThatThrownBy(() -> marketCreateOrderUseCase.createOrder(memberId, request, idempotencyKey))

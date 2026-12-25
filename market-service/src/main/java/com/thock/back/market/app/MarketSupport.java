@@ -16,7 +16,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
@@ -49,7 +48,6 @@ public class MarketSupport {
 
 
     // Product 정보 조회 - 단건
-    @Transactional(readOnly = true)
     public ProductInfo getProduct(Long productId) {
         List<ProductInfo> products = recordExternalApiCall("product-client", "getProduct", () ->
                 productClient.getProducts(List.of(productId))
@@ -64,7 +62,6 @@ public class MarketSupport {
     }
 
     // Cart에 들어있는 여러 CartItem 조회
-    @Transactional(readOnly = true)
     public List<ProductInfo> getProducts(List<Long> productIds) {
         List<ProductInfo> products = recordExternalApiCall("product-client", "getProducts", () ->
                 productClient.getProducts(productIds)
@@ -78,7 +75,6 @@ public class MarketSupport {
         return products;
     }
 
-    @Transactional(readOnly = true)
     public WalletInfo getWallet(Long memberId) {
         WalletInfo wallet = recordExternalApiCall("payment-wallet-client", "getWallet", () ->
                 paymentWalletClient.getWallet(memberId)
