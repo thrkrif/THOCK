@@ -10,6 +10,7 @@ import com.thock.back.market.in.dto.req.OrderItemsCancelRequest;
 import com.thock.back.market.in.dto.req.OrderItemsConfirmRequest;
 import com.thock.back.market.in.dto.res.OrderCreateResponse;
 import com.thock.back.market.in.dto.res.OrderDetailResponse;
+import com.thock.back.market.in.dto.res.OrderSummaryResponse;
 import com.thock.back.market.in.support.CreatedAtPageables;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -43,7 +44,7 @@ public class ApiV1OrderController {
 
     @Operation(
             summary = "내 주문 목록 조회",
-            description = "로그인한 사용자의 주문 내역을 페이지 단위로 조회합니다. " +
+            description = "로그인한 사용자의 주문 내역을 페이지 단위로 조회합니다. 대표 상품명과 상품 종류 수만 내려주며, 주문 상품 전체는 주문 상세 조회에서 확인합니다. " +
                     "정렬은 sort=createdAt,desc(최신순, 기본) 또는 sort=createdAt,asc(오래된순)만 허용하며, 그 밖의 값은 최신순으로 처리합니다. " +
                     "size 는 최대 50 입니다."
     )
@@ -52,12 +53,12 @@ public class ApiV1OrderController {
             @ApiResponse(responseCode = "401", description = "인증되지 않은 사용자")
     })
     @GetMapping
-    public ResponseEntity<Page<OrderDetailResponse>> getMyOrders(
+    public ResponseEntity<Page<OrderSummaryResponse>> getMyOrders(
             @AuthUser AuthenticatedUser user,
             @ParameterObject @PageableDefault(size = 10, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
         Long memberId = user.memberId();
         log.info("Market Order API : getMyOrders / memberId = {}, page = {}", memberId, pageable.getPageNumber());
-        Page<OrderDetailResponse> orders = marketFacade.getMyOrders(memberId, CreatedAtPageables.withAllowedSort(pageable));
+        Page<OrderSummaryResponse> orders = marketFacade.getMyOrders(memberId, CreatedAtPageables.withAllowedSort(pageable));
         return ResponseEntity.ok(orders);
     }
 

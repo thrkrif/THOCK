@@ -50,11 +50,6 @@ public record OrderDetailResponse (
 )
 {
 
-    /** 주문 목록용. 배송 정보(택배사·송장번호)는 비워 둔다. */
-    public static OrderDetailResponse from(Order order) {
-        return from(order, Map.of());
-    }
-
     /** 주문 상세용. trackings: 주문상품 id → 배송 추적 정보(배송 등록 전이면 없음). */
     public static OrderDetailResponse from(Order order, Map<Long, ShipmentTracking> trackings) {
         return new OrderDetailResponse(
@@ -102,10 +97,10 @@ public record OrderDetailResponse (
             @Schema(description = "총 판매가 (수량 × 판매가)", example = "240000")
             Long totalSalePrice,
 
-            @Schema(description = "택배사 (주문 상세에서만, 배송 등록 전이면 null)", example = "CJ대한통운")
+            @Schema(description = "택배사 (배송 등록 전이면 null)", example = "CJ대한통운")
             String carrier,
 
-            @Schema(description = "송장번호 (주문 상세에서만, 배송 등록 전이면 null)", example = "640000000001")
+            @Schema(description = "송장번호 (배송 등록 전이면 null)", example = "640000000001")
             String trackingNumber
     )
     {
