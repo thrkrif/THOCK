@@ -1,6 +1,7 @@
 package com.thock.back.payment.app;
 
 import com.thock.back.global.eventPublisher.EventPublisher;
+import com.thock.back.global.kafka.KafkaEventPublisher;
 import com.thock.back.global.exception.ErrorCode;
 import com.thock.back.global.security.JwtValidator;
 import com.thock.back.payment.domain.Payment;
@@ -8,6 +9,7 @@ import com.thock.back.payment.domain.PaymentMember;
 import com.thock.back.payment.domain.PaymentStatus;
 import com.thock.back.payment.domain.Wallet;
 import com.thock.back.payment.in.PaymentKafkaListener;
+import com.thock.back.payment.out.PaymentLogRepository;
 import com.thock.back.payment.out.PaymentMemberRepository;
 import com.thock.back.payment.out.PaymentRepository;
 import com.thock.back.payment.out.WalletRepository;
@@ -34,13 +36,17 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import javax.sql.DataSource;
 import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -55,7 +61,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @SpringBootTest(properties = {
         "spring.autoconfigure.exclude=org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration,org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration",
         "spring.kafka.listener.auto-startup=false",
-        "spring.datasource.url=jdbc:h2:mem:payment_consistency;DB_CLOSE_DELAY=-1"
+        "spring.datasource.url=jdbc:h2:mem:payment_consistency;DB_CLOSE_DELAY=-1",
+        "spring.datasource.hikari.maximum-pool-size=2",
+        "spring.datasource.hikari.connection-timeout=1000"
 })
 @AutoConfigureMockMvc(addFilters = false)
 class PaymentConsistencyTest {
@@ -77,10 +85,15 @@ class PaymentConsistencyTest {
     @Autowired
     private WalletRepository walletRepository;
     @Autowired
+    private PaymentLogRepository paymentLogRepository;
+    @Autowired
     private DataSource dataSource;
 
-    @MockitoBean
+    // 서비스 안의 이벤트는 실제로 처리하고 Kafka 발행만 막는다
+    @MockitoSpyBean
     private EventPublisher eventPublisher;
+    @MockitoBean
+    private KafkaEventPublisher kafkaEventPublisher;
     @MockitoBean
     private JwtValidator jwtValidator;
 
@@ -241,6 +254,27 @@ class PaymentConsistencyTest {
         assertThat(response.getContentAsString()).doesNotContain(ErrorCode.PAYMENT_NOT_REQUEST.getCode());
     }
 
+    @Test
+    @Disabled(APPROVAL)
+    @DisplayName("[15] 커넥션 풀 크기만큼 동시에 승인해도 서로 기다리다 멈추지 않고 결제 로그가 모두 저장된다")
+    void concurrentApprovalsUpToPoolSize_doNotBlockEachOther() {
+        String first = givenPayment(10_000L, 10_000L, 0L);
+        memberId = MEMBER_ID.incrementAndGet();
+        String second = givenPayment(10_000L, 10_000L, 0L);
+        long logsBefore = paymentLogRepository.count();
+        // 두 승인이 모두 PG를 기다리는 상태에서 함께 다음 단계로 넘어가게 한다
+        CyclicBarrier bothWaiting = new CyclicBarrier(2);
+        TOSS.onRequest(() -> awaitAll(bothWaiting));
+
+        CompletableFuture.allOf(
+                CompletableFuture.runAsync(() -> confirmUnchecked(first)),
+                CompletableFuture.runAsync(() -> confirmUnchecked(second))).join();
+
+        assertThat(statusOf(first)).isEqualTo(PaymentStatus.COMPLETED);
+        assertThat(statusOf(second)).isEqualTo(PaymentStatus.COMPLETED);
+        assertThat(paymentLogRepository.count() - logsBefore).isEqualTo(2);
+    }
+
     private String givenPayment(Long amount, Long pgAmount, Long walletBalance) {
         LocalDateTime now = LocalDateTime.now();
         PaymentMember member = paymentMemberRepository.save(new PaymentMember(
@@ -264,6 +298,22 @@ class PaymentConsistencyTest {
                                 {"paymentKey": "payment-key", "orderId": "%s", "amount": %d}
                                 """.formatted(orderId, amount)))
                 .andReturn().getResponse();
+    }
+
+    private void confirmUnchecked(String orderId) {
+        try {
+            confirm(orderId, 10_000L);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private void awaitAll(CyclicBarrier barrier) {
+        try {
+            barrier.await(5, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private void cancelBeforePayment(String orderId) {
