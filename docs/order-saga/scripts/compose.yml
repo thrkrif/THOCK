@@ -1,0 +1,38 @@
+# 측정 전용 MySQL과 Kafka. 루트의 docker-compose.yml과 이름, 포트, 데이터가 모두 분리되어 있다.
+name: thock-saga
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: thock-saga-mysql
+    command: --max-connections=300
+    environment:
+      MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+      TZ: Asia/Seoul
+    ports:
+      - "127.0.0.1:13308:3306"
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test: mysqladmin ping -h 127.0.0.1 -uroot
+      interval: 2s
+      retries: 60
+
+  kafka:
+    image: redpandadata/redpanda:v24.1.1
+    container_name: thock-saga-kafka
+    command:
+      - redpanda start
+      - --smp=1
+      - --memory=512M
+      - --reserve-memory=0M
+      - --overprovisioned
+      - --node-id=0
+      - --check=false
+      - --kafka-addr=INTERNAL://0.0.0.0:9092,EXTERNAL://0.0.0.0:19093
+      - --advertise-kafka-addr=INTERNAL://127.0.0.1:9092,EXTERNAL://127.0.0.1:19093
+    ports:
+      - "127.0.0.1:19093:19093"
+    healthcheck:
+      test: rpk cluster health | grep -q 'Healthy:.*true'
+      interval: 2s
+      retries: 60
