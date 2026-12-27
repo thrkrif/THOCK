@@ -102,7 +102,7 @@ JAVA_TOOL_OPTIONS='-Djunit.jupiter.conditions.deactivate=org.junit.*DisabledCond
 
 ## 6. 토스 재결제 확인
 
-승인이 거절된 주문 번호로 다시 결제할 수 있다. 토스 테스트 환경에서 [toss_retry_check.py](scripts/toss_retry_check.py)로 같은 주문 번호를 세 번 결제해 확인했다.
+승인이 거절되면 기한 안에서 다시 결제할 수 있어야 한다. 이때 같은 주문 번호를 다시 쓸 수 있는지 토스 테스트 환경에서 [toss_retry_check.py](scripts/toss_retry_check.py)로 확인했다.
 
 | 시도 | 결제창 | 승인 | 주문 번호로 조회한 상태 |
 |---|---|---|---|
@@ -110,6 +110,9 @@ JAVA_TOOL_OPTIONS='-Djunit.jupiter.conditions.deactivate=org.junit.*DisabledCond
 | 2. 같은 주문 번호로 다시 결제 | 인증 성공 | **승인됨** | `DONE` |
 | 3. 승인된 주문 번호로 한 번 더 (대조군) | `DUPLICATED_ORDER_ID`로 거절 | 요청하지 않음 | `DONE` |
 
-그래서 PG에 보내는 주문 번호에 시도 순번을 붙이지 않는다.
+이 결과만으로는 부족하다. 테스트 헤더는 거절 응답만 흉내 내고 결제 상태는 `IN_PROGRESS`로 남겼다. 토스 문서는 승인에 실패한 결제를 `ABORTED`로 정의하고, 그 주문 번호를 다시 쓸 수 있는지는 설명하지 않는다.
 
-테스트 헤더는 거절 응답만 흉내 내고 결제 상태는 `IN_PROGRESS`로 남겼다. 토스 문서는 승인에 실패한 결제를 `ABORTED`로 정의하므로, 실제 카드 거절 뒤에도 똑같이 되는지는 확인하지 못했다. 안 되더라도 그 주문을 다시 결제하지 못하고 기한이 지나 취소될 뿐, 돈이나 재고가 어긋나지는 않는다.
+실제 카드 거절 뒤에 재결제가 안 되면 사용자는 다시 결제할 수도, 새로 주문할 수도 없다. 결제 대기 주문이 있으면 새 주문을 막기 때문이다(`ORDER_PENDING_EXISTS`). 그래서 결제를 실제로 실패시켜 한 번 더 확인한다(`toss_retry_check.py aborted`).
+
+- **재결제되면** 같은 주문 번호를 쓴다. 3번처럼 이미 승인된 주문 번호는 토스가 막으므로 이중 결제도 한 번 더 걸러진다
+- **안 되거나 `ABORTED`를 만들 수 없으면** 시도할 때마다 PG에 보내는 주문 번호를 바꾼다. 프론트의 결제창 호출, payment의 승인, PG 주문 번호로 매칭하는 settlement의 대사를 함께 고쳐야 한다
