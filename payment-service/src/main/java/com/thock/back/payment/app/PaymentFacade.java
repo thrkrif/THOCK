@@ -5,6 +5,7 @@ import com.thock.back.payment.domain.EventType;
 import com.thock.back.payment.domain.PaymentMember;
 import com.thock.back.payment.domain.Wallet;
 import com.thock.back.payment.domain.dto.request.PaymentConfirmRequestDto;
+import com.thock.back.payment.domain.dto.response.PaymentConfirmResponseDto;
 import com.thock.back.payment.domain.dto.response.PaymentLogResponseDto;
 import com.thock.back.payment.domain.dto.response.RevenueLogResponseDto;
 import com.thock.back.payment.domain.dto.response.WalletLogResponseDto;
@@ -19,7 +20,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.Map;
 import java.util.Optional;
 
 @Service
@@ -33,6 +33,7 @@ public class PaymentFacade {
     private final PaymentSettlementCompleteUseCase paymentSettlementCompleteUseCase;
     private final PaymentRepository paymentRepository;
     private final PaymentFindUseCase paymentFindUseCase;
+    private final PaymentConfirmUseCase paymentConfirmUseCase;
     private final PaymentConfirmAndRefundUseCase paymentConfirmAndRefundUseCase;
     private final PaymentAccountWithdrawUseCase paymentAccountWithdrawUseCase;
 
@@ -118,9 +119,9 @@ public class PaymentFacade {
         return paymentAccountWithdrawUseCase.accountWithdraw(memberId, amount);
     }
 
-    @Transactional
-    public Map<String, Object> confirmPayment(PaymentConfirmRequestDto request) {
-        return paymentConfirmAndRefundUseCase.confirmPayment(request);
+    // PG 응답을 기다리는 동안 커넥션을 점유하지 않도록 트랜잭션을 걸지 않는다
+    public PaymentConfirmResponseDto confirmPayment(PaymentConfirmRequestDto request) {
+        return paymentConfirmUseCase.confirmPayment(request);
     }
 
     @Transactional

@@ -5,6 +5,7 @@ spring:
     username: sa
     password:
   jpa:
+    open-in-view: false # 이 파일이 src/main의 application.yml을 대신하므로 같은 값을 둔다
     hibernate:
       ddl-auto: create-drop
     show-sql: true

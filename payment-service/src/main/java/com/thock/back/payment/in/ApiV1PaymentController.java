@@ -6,6 +6,7 @@ import com.thock.back.payment.app.PaymentAccountWithdrawUseCase;
 import com.thock.back.payment.app.PaymentConfirmAndRefundUseCase;
 import com.thock.back.payment.app.PaymentFacade;
 import com.thock.back.payment.domain.dto.request.PaymentConfirmRequestDto;
+import com.thock.back.payment.domain.dto.response.PaymentConfirmResponseDto;
 import com.thock.back.payment.domain.dto.response.PaymentLogResponseDto;
 import com.thock.back.payment.domain.dto.response.RevenueLogResponseDto;
 import com.thock.back.payment.domain.dto.response.WalletLogResponseDto;
@@ -14,6 +15,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
@@ -98,15 +100,17 @@ public class ApiV1PaymentController {
     }
 
     @Operation(
-            summary = "결제 검증",
-            description = "토스페이먼츠에서 결제 요청한 금액과 실제 결제가 된 금액을 비교 검증합니다. 결제 검증 결과를 반환합니다.")
+            summary = "결제 승인",
+            description = "토스 결제창에서 인증을 마친 결제를 승인합니다. 이미 완료된 결제도 200으로 응답합니다. "
+                    + "PAYMENT-409-1은 돈이 나갔을 수도 있는 상태이므로 실패로 안내하면 안 됩니다. 서버가 토스에 조회해 결과를 확정합니다.")
     @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "결제 검증 성공"),
-            @ApiResponse(responseCode = "400", description = "PAYMENT-400-9: 결제 상태가 요청이 아닙니다. / PAYMENT-400-4: 토스 결제 승인 실패 / PAYMENT-400-6: 결제 금액이 일치하지 않습니다."),
-            @ApiResponse(responseCode = "404", description = "PAYMENT-404-1: 주문번호에 맞는 결제정보가 없습니다. / MEMBER-404-1: 회원을 찾을 수 없습니다. / WALLET-404-1: 지갑을 찾을 수 없습니다.")
+            @ApiResponse(responseCode = "200", description = "결제 완료"),
+            @ApiResponse(responseCode = "400", description = "PAYMENT-400-4: 토스 결제 승인 실패(다시 결제할 수 있음) / PAYMENT-400-6: 결제 금액이 일치하지 않습니다."),
+            @ApiResponse(responseCode = "404", description = "PAYMENT-404-1: 주문번호에 맞는 결제정보가 없습니다. / WALLET-404-1: 지갑을 찾을 수 없습니다. / WALLET-404-3: 잔액이 부족합니다."),
+            @ApiResponse(responseCode = "409", description = "PAYMENT-409-1: 결제 결과를 확인하고 있습니다. / PAYMENT-409-2: 취소된 결제입니다.")
     })
     @PostMapping("/confirm/toss")
-    public ResponseEntity<?> confirmToss(@RequestBody PaymentConfirmRequestDto request) {
+    public ResponseEntity<PaymentConfirmResponseDto> confirmToss(@Valid @RequestBody PaymentConfirmRequestDto request) {
         log.info("Payment API : confirmToss / orderId = {}", request.getOrderId());
         return ResponseEntity.ok(paymentFacade.confirmPayment(request));
     }

@@ -6,8 +6,6 @@ import com.thock.back.global.exception.CustomException;
 import com.thock.back.global.exception.ErrorCode;
 import com.thock.back.global.security.JwtValidator;
 import com.thock.back.payment.domain.*;
-import com.thock.back.payment.domain.dto.request.PaymentConfirmRequestDto;
-import com.thock.back.payment.out.PaymentMemberRepository;
 import com.thock.back.payment.out.PaymentRepository;
 import com.thock.back.payment.out.WalletRepository;
 import com.thock.back.shared.member.domain.MemberRole;
@@ -48,9 +46,6 @@ class PaymentConfirmAndRefundUseCaseTest {
 
     @MockitoBean
     private PaymentRepository paymentRepository;
-
-    @MockitoBean
-    private PaymentMemberRepository paymentMemberRepository;
 
     @MockitoBean
     private WalletRepository walletRepository;
@@ -125,120 +120,6 @@ class PaymentConfirmAndRefundUseCaseTest {
 
         testWallet = new Wallet(testMember);
         ReflectionTestUtils.setField(testWallet, "id", 1L);
-    }
-
-    // ==================== confirmPayment 테스트 ====================
-
-    @Test
-    @DisplayName("결제 확인 성공")
-    void confirmPayment_Success() throws Exception {
-        // given
-        PaymentConfirmRequestDto request = new PaymentConfirmRequestDto(
-                "paymentKey123",
-                "ORDER_001",
-                10000L
-        );
-
-        when(paymentRepository.findByOrderId("ORDER_001")).thenReturn(Optional.of(testPayment));
-        when(paymentRepository.findById(1L)).thenReturn(Optional.of(testPayment));
-        when(paymentMemberRepository.findById(1L)).thenReturn(Optional.of(testMember));
-        when(walletRepository.findByHolderId(1L)).thenReturn(Optional.of(testWallet));
-
-        Map<String, Object> tossResponse = Map.of(
-                "paymentKey", "paymentKey123",
-                "orderId", "ORDER_001",
-                "totalAmount", 10000,
-                "status", "DONE"
-        );
-
-        mockWebServer.enqueue(new MockResponse()
-                .setBody(objectMapper.writeValueAsString(tossResponse))
-                .addHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE));
-
-        // when
-        Map<String, Object> result = paymentConfirmAndRefundUseCase.confirmPayment(request);
-
-        // then
-        assertThat(result).isNotNull();
-        assertThat(result.get("status")).isEqualTo("DONE");
-        assertThat(testPayment.getStatus()).isEqualTo(PaymentStatus.COMPLETED);
-        verify(paymentRepository, atLeastOnce()).save(testPayment);
-        verify(walletRepository, times(2)).save(testWallet);
-        verify(eventPublisher, atLeastOnce()).publish(any());
-    }
-
-    @Test
-    @DisplayName("결제 확인 실패 - 주문번호 없음")
-    void confirmPayment_OrderNotFound() {
-        // given
-        PaymentConfirmRequestDto request = new PaymentConfirmRequestDto(
-                "paymentKey123",
-                "INVALID_ORDER",
-                10000L
-        );
-
-        when(paymentRepository.findByOrderId("INVALID_ORDER")).thenReturn(Optional.empty());
-
-        // when & then
-        assertThatThrownBy(() -> paymentConfirmAndRefundUseCase.confirmPayment(request))
-                .isInstanceOf(CustomException.class)
-                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.PAYMENT_UNKNOWN_ORDER_NUMBER);
-    }
-
-    @Test
-    @DisplayName("결제 확인 실패 - 결제 상태가 REQUESTED가 아님")
-    void confirmPayment_InvalidStatus() {
-        // given
-        testPayment.updatePaymentStatus(PaymentStatus.COMPLETED);
-
-        PaymentConfirmRequestDto request = new PaymentConfirmRequestDto(
-                "paymentKey123",
-                "ORDER_001",
-                10000L
-        );
-
-        when(paymentRepository.findByOrderId("ORDER_001")).thenReturn(Optional.of(testPayment));
-        when(paymentMemberRepository.findById(1L)).thenReturn(Optional.of(testMember));
-        when(walletRepository.findByHolderId(1L)).thenReturn(Optional.of(testWallet));
-
-        // when & then
-        assertThatThrownBy(() -> paymentConfirmAndRefundUseCase.confirmPayment(request))
-                .isInstanceOf(CustomException.class)
-                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.PAYMENT_NOT_REQUEST);
-    }
-
-    @Test
-    @DisplayName("결제 확인 실패 - 금액 불일치")
-    void confirmPayment_AmountMismatch() throws Exception {
-        // given
-        PaymentConfirmRequestDto request = new PaymentConfirmRequestDto(
-                "paymentKey123",
-                "ORDER_001",
-                10000L
-        );
-
-        when(paymentRepository.findByOrderId("ORDER_001")).thenReturn(Optional.of(testPayment));
-        when(paymentRepository.findById(1L)).thenReturn(Optional.of(testPayment));
-        when(paymentMemberRepository.findById(1L)).thenReturn(Optional.of(testMember));
-        when(walletRepository.findByHolderId(1L)).thenReturn(Optional.of(testWallet));
-
-        Map<String, Object> tossResponse = Map.of(
-                "paymentKey", "paymentKey123",
-                "orderId", "ORDER_001",
-                "totalAmount", 5000,  // 금액 불일치
-                "status", "DONE"
-        );
-
-        mockWebServer.enqueue(new MockResponse()
-                .setBody(objectMapper.writeValueAsString(tossResponse))
-                .addHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE));
-
-        // when & then
-        assertThatThrownBy(() -> paymentConfirmAndRefundUseCase.confirmPayment(request))
-                .isInstanceOf(CustomException.class)
-                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.TOSS_AMOUNT_NOT_MATCH);
-
-        assertThat(testPayment.getStatus()).isEqualTo(PaymentStatus.REQUESTED);  // 상태 복원됨
     }
 
     // ==================== cancelToss 테스트 ====================
@@ -544,73 +425,6 @@ class PaymentConfirmAndRefundUseCaseTest {
     // ==================== 추가 테스트 케이스 ====================
 
     @Test
-    @DisplayName("결제 확인 실패 - 멤버 조회 실패")
-    void confirmPayment_MemberNotFound() {
-        // given
-        PaymentConfirmRequestDto request = new PaymentConfirmRequestDto(
-                "paymentKey123",
-                "ORDER_001",
-                10000L
-        );
-
-        when(paymentRepository.findByOrderId("ORDER_001")).thenReturn(Optional.of(testPayment));
-        when(paymentMemberRepository.findById(1L)).thenReturn(Optional.empty());
-
-        // when & then
-        assertThatThrownBy(() -> paymentConfirmAndRefundUseCase.confirmPayment(request))
-                .isInstanceOf(CustomException.class)
-                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.MEMBER_NOT_FOUND);
-    }
-
-    @Test
-    @DisplayName("결제 확인 실패 - 지갑 조회 실패")
-    void confirmPayment_WalletNotFound() {
-        // given
-        PaymentConfirmRequestDto request = new PaymentConfirmRequestDto(
-                "paymentKey123",
-                "ORDER_001",
-                10000L
-        );
-
-        when(paymentRepository.findByOrderId("ORDER_001")).thenReturn(Optional.of(testPayment));
-        when(paymentMemberRepository.findById(1L)).thenReturn(Optional.of(testMember));
-        when(walletRepository.findByHolderId(1L)).thenReturn(Optional.empty());
-
-        // when & then
-        assertThatThrownBy(() -> paymentConfirmAndRefundUseCase.confirmPayment(request))
-                .isInstanceOf(CustomException.class)
-                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.WALLET_NOT_FOUND);
-    }
-
-    @Test
-    @DisplayName("결제 확인 실패 - 토스 API 에러 응답")
-    void confirmPayment_TossApiError() throws Exception {
-        // given
-        PaymentConfirmRequestDto request = new PaymentConfirmRequestDto(
-                "paymentKey123",
-                "ORDER_001",
-                10000L
-        );
-
-        when(paymentRepository.findByOrderId("ORDER_001")).thenReturn(Optional.of(testPayment));
-        when(paymentRepository.findById(1L)).thenReturn(Optional.of(testPayment));
-        when(paymentMemberRepository.findById(1L)).thenReturn(Optional.of(testMember));
-        when(walletRepository.findByHolderId(1L)).thenReturn(Optional.of(testWallet));
-
-        String errorResponse = "{\"code\":\"INVALID_REQUEST\",\"message\":\"잘못된 요청입니다.\"}";
-
-        mockWebServer.enqueue(new MockResponse()
-                .setResponseCode(400)
-                .setBody(errorResponse)
-                .addHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE));
-
-        // when & then
-        assertThatThrownBy(() -> paymentConfirmAndRefundUseCase.confirmPayment(request))
-                .isInstanceOf(CustomException.class)
-                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.TOSS_CONFIRM_FAIL);
-    }
-
-    @Test
     @DisplayName("토스 환불 실패 - 주문번호 없음")
     void cancelToss_OrderNotFound() {
         // given
@@ -816,7 +630,7 @@ class PaymentConfirmAndRefundUseCaseTest {
     @DisplayName("결제 전 취소 성공")
     void cancelBeforePayment_Success() {
         // given
-        when(paymentRepository.findByOrderId("ORDER_001")).thenReturn(Optional.of(testPayment));
+        when(paymentRepository.findByOrderIdForUpdate("ORDER_001")).thenReturn(Optional.of(testPayment));
 
         // when
         paymentConfirmAndRefundUseCase.cancelBeforePayment("ORDER_001");
@@ -830,7 +644,7 @@ class PaymentConfirmAndRefundUseCaseTest {
     @DisplayName("결제 전 취소 실패 - 주문번호 없음")
     void cancelBeforePayment_OrderNotFound() {
         // given
-        when(paymentRepository.findByOrderId("INVALID_ORDER")).thenReturn(Optional.empty());
+        when(paymentRepository.findByOrderIdForUpdate("INVALID_ORDER")).thenReturn(Optional.empty());
 
         // when & then
         assertThatThrownBy(() -> paymentConfirmAndRefundUseCase.cancelBeforePayment("INVALID_ORDER"))

@@ -134,6 +134,8 @@ public enum ErrorCode {
     PAYMENT_NOT_MATCH_MEMBER("PAYMENT-400-11", "요청 멤버하고 결제 멤버하고 다릅니다.", HttpStatus.BAD_REQUEST),
     INVALID_REFUND_AMOUNT("REFUND-400-1", "환불 금액이 올바르지 않습니다.", HttpStatus.BAD_REQUEST),
     INVALID_AMOUNT("PAYMENT-400-12", "출금 금액이 올바르지 않습니다.", HttpStatus.BAD_REQUEST),
+    PAYMENT_CONFIRM_PENDING("PAYMENT-409-1", "결제 결과를 확인하고 있습니다. 잠시 후 주문 내역에서 확인해주세요.", HttpStatus.CONFLICT),
+    PAYMENT_CANCELED("PAYMENT-409-2", "취소된 결제입니다.", HttpStatus.CONFLICT),
 
     // ===== 정산 =====
 
