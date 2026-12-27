@@ -2,10 +2,11 @@
 
 사용법
   ./gradlew :market-service:bootJar :product-service:bootJar :payment-service:bootJar
-  python3 docs/order-saga/scripts/scenarios.py <결과 이름> <jar를 빌드한 저장소 경로> faults refunds kafka approvals orders
+  python3 docs/order-saga/scripts/scenarios.py <결과 이름> <jar를 빌드한 저장소 경로> faults refunds saga kafka approvals orders
 
   faults     장애 시나리오 5개를 함께 실행하고, 끝나면 모든 이벤트를 한 번 더 전달한다
   refunds    환불 시나리오 3개를 함께 실행하고, 끝나면 모든 이벤트를 한 번 더 전달한다
+  saga       재고 예약과 결제가 중간에 실패하는 시나리오 3개를 실행한다. 4단계 이후의 코드에서만 돌아간다
   kafka      Kafka를 1분, 5분 멈췄다가 다시 켠다
   approvals  결제를 동시에 승인하는 동안 승인, 지갑 조회, 주문 생성의 응답을 잰다
   orders     주문 생성의 응답 시간을 잰다
@@ -32,13 +33,13 @@ from threading import Thread
 from urllib.parse import unquote
 
 HERE = Path(__file__).resolve().parent
-MARKET, PAYMENT = "http://127.0.0.1:18083", "http://127.0.0.1:18084"
+PRODUCT, MARKET, PAYMENT = "http://127.0.0.1:18082", "http://127.0.0.1:18083", "http://127.0.0.1:18084"
 OBSERVE = int(os.environ.get("OBSERVE", 60))
 COUNT = 10  # 시나리오마다 주문 수
 PRICE = 10_000
 Order = namedtuple("Order", "member id number amount")
 
-TOPICS = """member.joined member.modified product.changed settlement.completed payment.completed payment.refund.completed
+TOPICS = """member.joined member.modified product.changed settlement.completed payment.completed payment.failed payment.refund.completed
 market.order.payment.requested market.order.payment.completed market.order.payment.request.canceled
 market.order.before.payment.request.canceled market.order.settlement market.order.stock.changed
 market.order.stock.changed.dlq""".split()
@@ -100,8 +101,43 @@ class FakePg(BaseHTTPRequestHandler):
         pass
 
 
-class PgServer(ThreadingHTTPServer):
+class Server(ThreadingHTTPServer):
     request_queue_size = 128
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], ConnectionError):  # 기다리다 먼저 끊은 연결은 정상이다
+            super().handle_error(request, client_address)
+
+
+# ---------------------------------------------------------------- market과 product 사이의 프록시
+
+class ProductProxy(BaseHTTPRequestHandler):
+    """재고 예약의 요청이나 응답을 늦춘다. saga 묶음에서만 쓴다. 상품 ID마다 동작을 정한다.
+    late-request는 요청을 12초 뒤에 전달하고, late-response는 응답을 2초 뒤에 돌려주고, no-response는 응답하지 않는다."""
+    protocol_version = "HTTP/1.1"
+    kinds = {}  # 상품 ID: 동작
+    answers = []  # (동작, 주문 번호, product가 예약했다고 답했는지)
+    working = set()  # 아직 전달하거나 답하고 있는 요청
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        kind = self.kinds.get(body["items"][0]["productId"]) if self.path.endswith("/reservations") else None
+        self.working.add(self)
+        try:
+            time.sleep(12 if kind == "late-request" else 0)
+            status, answer = call("POST", PRODUCT + self.path, body)
+            if kind:
+                self.answers.append((kind, body["orderNumber"], answer["reserved"]))
+            time.sleep({"late-response": 2, "no-response": 10}.get(kind, 0))
+        finally:
+            self.working.discard(self)
+        try:
+            FakePg.reply(self, answer, status)
+        except OSError:
+            self.close_connection = True  # market이 기다리다 먼저 끊었다
+
+    def log_message(self, *args):
+        pass
 
 
 # ---------------------------------------------------------------- 실행 환경
@@ -120,11 +156,14 @@ def sql(query):
     return [line.split("\t") for line in out.splitlines()]
 
 
+services = {}
+
+
 def start_service(name, port, repo, logs, *options):
     # 저장소의 .env를 읽지 않도록 작업 폴더를 따로 쓴다
     env = dict(os.environ, SECURITY_GATEWAY_INTERNAL_SECRET="bench", SECURITY_SERVICE_INTERNAL_SECRET="bench",
                JWT_SECRET_KEY="bench-only-secret-key-which-is-long-enough", TOSS_PAYMENTS_SECRET_KEY="bench")
-    return subprocess.Popen([
+    launch(name, [
         os.environ.get("JAVA17", "java"), "-Xmx512m", "-jar",
         str(Path(repo).resolve() / f"{name}-service/build/libs/{name}-service-0.0.1-SNAPSHOT.jar"),
         "--spring.profiles.active=local", f"--server.port={port}",
@@ -134,34 +173,37 @@ def start_service(name, port, repo, logs, *options):
         "--spring.kafka.bootstrap-servers=127.0.0.1:19093",
         "--spring.jpa.show-sql=false", "--logging.level.root=WARN", "--logging.level.com.thock=WARN",
         "--logging.level.org.springframework.cloud.openfeign=WARN", "--logging.level.feign=WARN", *options,
-    ], cwd=logs, env=env, stdout=open(f"{logs}/{name}.log", "w"), stderr=subprocess.STDOUT)
+    ], logs, env)
 
 
-def start_all(services, repo, logs, *payment_options):
+def launch(name, command, logs, env):
+    with open(f"{logs}/{name}.log", "a") as log:
+        services[name] = subprocess.Popen(command, cwd=logs, env=env, stdout=log, stderr=subprocess.STDOUT)
+    services[name].restart = lambda: launch(name, [part.replace("ddl-auto=create", "ddl-auto=validate") for part in command], logs, env)
+
+
+def start_all(repo, logs, product_url, *payment_options):
     compose("down")
     compose("up", "-d", "--wait")
     sql("CREATE DATABASE saga_market; CREATE DATABASE saga_product; CREATE DATABASE saga_payment; CREATE DATABASE saga_pg;"
         "CREATE TABLE saga_pg.ledger (order_number VARCHAR(50) PRIMARY KEY, approved BIGINT, canceled BIGINT)")
     run("docker", "exec", "thock-saga-kafka", "rpk", "topic", "create", "-p", "1", *TOPICS)
-    services += [
-        start_service("product", 18082, repo, logs),
-        start_service("payment", 18084, repo, logs, "--custom.payment.toss.baseUrl=http://127.0.0.1:18090", *payment_options),
-        # 결제 기한은 그대로 두고 확인 주기만 1초로 줄인다. 기한 초과는 주문의 결제 요청 시각을 과거로 바꿔 만든다
-        start_service("market", 18083, repo, logs, "--spring.jpa.hibernate.ddl-auto=create", "--spring.flyway.enabled=false",
-                      "--market.metrics.enabled=false", "--market.order.timeout-check-interval-ms=1000",
-                      "--custom.global.productServiceUrl=http://127.0.0.1:18082",
-                      "--custom.global.paymentServiceUrl=http://127.0.0.1:18084"),
-    ]
-
-    def ready():
-        assert all(service.poll() is None for service in services), f"서비스가 종료됐다. 로그: {logs}"
-        try:
-            return all(call("GET", f"http://127.0.0.1:{port}/actuator/health")[0] == 200 for port in (18082, 18083, 18084))
-        except OSError:
-            return False
-
+    start_service("product", 18082, repo, logs)
+    start_service("payment", 18084, repo, logs, "--custom.payment.toss.baseUrl=http://127.0.0.1:18090", *payment_options)
+    # 결제 기한은 그대로 두고 확인 주기만 1초로 줄인다. 기한 초과는 주문의 결제 요청 시각을 과거로 바꿔 만든다
+    start_service("market", 18083, repo, logs, "--spring.jpa.hibernate.ddl-auto=create", "--spring.flyway.enabled=false",
+                  "--market.metrics.enabled=false", "--market.order.timeout-check-interval-ms=1000",
+                  f"--custom.global.productServiceUrl={product_url}", f"--custom.global.paymentServiceUrl={PAYMENT}")
     wait(ready, 120)
     settle()
+
+
+def ready():
+    assert all(service.poll() is None for service in services.values()), "서비스가 종료됐다"
+    try:
+        return all(call("GET", f"{url}/actuator/health")[0] == 200 for url in (PRODUCT, MARKET, PAYMENT))
+    except OSError:
+        return False
 
 
 # ---------------------------------------------------------------- 공통 동작
@@ -208,6 +250,14 @@ def seed(first, count=COUNT, stock=1_000_000, products=1, balance=0):
             {ids(products)} SELECT n, '키보드', 'KEYBOARD', {PRICE}, {PRICE}, {stock}, 0, 1, 'ON_SALE' FROM s""")
 
 
+def give_coupons(first):
+    sql(f"""INSERT INTO saga_market.market_coupons (id, code, name, discount_type, discount_value, minimum_order_amount,
+            total_quantity, issued_quantity, starts_at, expires_at, active, version)
+            VALUES ({first}, 'SAGA-{first}', '쿠폰', 'FIXED', 1000, 0, 100, {COUNT}, NOW() - INTERVAL 1 DAY, NOW() + INTERVAL 1 DAY, 1, 0);
+        INSERT INTO saga_market.market_member_coupons (id, member_id, coupon_id, status, version)
+            SELECT id, id, {first}, 'AVAILABLE', 0 FROM saga_market.market_members WHERE id BETWEEN {first} AND {first + COUNT - 1}""")
+
+
 def create_order(member, coupon=None, cart_items=None):
     return call("POST", f"{MARKET}/api/v1/orders", {
         "cartItemIds": cart_items or [member], "zipCode": "06234", "baseAddress": "서울시 강남구", "detailAddress": "101호",
@@ -218,13 +268,14 @@ def place(first, count=COUNT, coupon=None, cart_items=lambda member: [member]):
     """회원마다 주문을 하나씩 동시에 만들고, payment에 결제 건이 생길 때까지 기다린다."""
     def create(member):
         status, order = create_order(member, coupon, cart_items(member))
-        return Order(member, order["orderId"], order["orderNumber"], order["pgAmount"]) if status == 201 else status
+        return Order(member, order["orderId"], order["orderNumber"], order["pgAmount"]) if status == 201 else f"{status} {order['code']}"
 
     results = each(create, range(first, first + count))
     orders = [result for result in results if isinstance(result, Order)]
+    assert orders, results
     numbers = ",".join(f"'{order.number}'" for order in orders)
     wait(lambda: int(sql(f"SELECT COUNT(*) FROM saga_payment.payment_payments WHERE order_id IN ({numbers})")[0][0]) == len(orders), 60)
-    return orders, {"주문 응답": Counter("201" if isinstance(result, Order) else str(result) for result in results)}
+    return orders, {"주문 응답": Counter("201" if isinstance(result, Order) else result for result in results)}
 
 
 def pay(orders, kind="ok"):
@@ -287,11 +338,7 @@ def stock_race(first):
 def unpaid(first):
     """쿠폰을 쓴 주문을 결제하지 않고 기한을 넘긴다."""
     seed(first)
-    sql(f"""INSERT INTO saga_market.market_coupons (id, code, name, discount_type, discount_value, minimum_order_amount,
-            total_quantity, issued_quantity, starts_at, expires_at, active, version)
-            VALUES ({first}, 'SAGA', '쿠폰', 'FIXED', 1000, 0, 100, {COUNT}, NOW() - INTERVAL 1 DAY, NOW() + INTERVAL 1 DAY, 1, 0);
-        INSERT INTO saga_market.market_member_coupons (id, member_id, coupon_id, status, version)
-            SELECT id, id, {first}, 'AVAILABLE', 0 FROM saga_market.market_members WHERE id BETWEEN {first} AND {first + COUNT - 1}""")
+    give_coupons(first)
     _, result = place(first, coupon=first)
     expire(first)
     return {**result, **observe(first)}
@@ -389,7 +436,85 @@ def redeliver():
     count = sum(int(sql(f"UPDATE saga_{name}.outbox_event SET status = 'PENDING' WHERE status = 'SENT'; SELECT ROW_COUNT()")[0][0])
                 for name in ("market", "payment"))
     settle()
-    return {"다시 보낸 이벤트": count, "달라진 값": len(before - state())}
+    result = {"다시 보낸 이벤트": count}
+    if sql("SHOW TABLES IN saga_product LIKE 'product_stock_reservations'"):
+        reservations = {}
+        for number, product, quantity in sql("SELECT order_number, product_id, quantity FROM saga_product.product_stock_reservations"):
+            reservations.setdefault(number, []).append({"productId": int(product), "quantity": int(quantity)})
+        statuses = each(lambda item: call("POST", f"{PRODUCT}/api/v1/products/internal/reservations",
+                                          {"orderNumber": item[0], "items": item[1]})[0], reservations.items())
+        assert set(statuses) == {200}, Counter(statuses)
+        result["다시 보낸 예약 요청"] = len(statuses)
+    return {**result, "달라진 값": len(before ^ state())}
+
+
+def slow_reservation(first):
+    """재고 예약의 응답이 늦어, market이 결과를 모르는 채 주문을 취소한다. 5건은 요청 자체가 재고 해제보다 늦게 도착한다."""
+    seed(first, products=COUNT)
+    give_coupons(first)
+    ProductProxy.kinds.update({first + index: "late-request" if index % 2 else "late-response" for index in range(COUNT)})
+    result = {"주문 응답": Counter(f"{status} {body['code']}" for status, body in
+                              each(lambda member: create_order(member, first), range(first, first + COUNT)))}
+    wait(lambda: not ProductProxy.working, 60)
+    settle()
+    for kind, name in (("late-response", "응답이 늦은 5건"), ("late-request", "요청이 늦은 5건")):
+        result[f"{name}에 product가 한 답"] = Counter("예약함" if reserved else "취소된 주문이라 거절"
+                                             for answered, _, reserved in ProductProxy.answers if answered == kind)
+    return {**result, "끝난 뒤": footprint(first), **observe(first)}
+
+
+def wallet_failure(first):
+    """예치금으로 주문했지만 탈퇴한 회원이라 출금하지 못한다."""
+    seed(first, balance=PRICE)
+    give_coupons(first)
+    sql(f"UPDATE saga_payment.payment_members SET state = 'WITHDRAWN' WHERE id BETWEEN {first} AND {first + COUNT - 1}")
+    _, result = place(first, coupon=first)
+    wait(lambda: not unfinished(first), 60)
+    settle()
+    return {**result, "끝난 뒤": footprint(first), **observe(first, PRICE)}
+
+
+def market_crash(first):
+    """재고를 예약한 직후, 응답을 받기 전에 market을 강제로 종료하고 다시 켠다."""
+    seed(first)
+    give_coupons(first)
+    ProductProxy.kinds[first] = "no-response"
+
+    def create(member):
+        try:
+            return str(create_order(member, first)[0])
+        except OSError:
+            return "연결 끊김"
+
+    with ThreadPoolExecutor(COUNT) as pool:
+        creating = [pool.submit(create, member) for member in range(first, first + COUNT)]
+        while len({number for kind, number, _ in ProductProxy.answers if kind == "no-response"}) < COUNT:
+            time.sleep(0.05)
+        services["market"].kill()
+        killed = time.monotonic()
+        result = {"주문 응답": Counter(job.result() for job in creating), "강제 종료한 뒤": footprint(first)}
+    ProductProxy.kinds.clear()
+    services["market"].restart()
+    wait(ready, 120)
+    wait(lambda: not unfinished(first), 180)
+    result["강제 종료부터 모두 취소되기까지(초)"] = round(time.monotonic() - killed, 1)
+    settle()
+    return {**result, "끝난 뒤": footprint(first), **observe(first)}
+
+
+def unfinished(first):
+    return int(sql(f"""SELECT COUNT(*) FROM saga_market.market_orders WHERE state IN ('PENDING_STOCK', 'PENDING_PAYMENT')
+        AND buyer_id BETWEEN {first} AND {first + COUNT - 1}""")[0][0])
+
+
+def footprint(first):
+    """주문 상태와, 주문이 붙잡고 있는 재고와 쿠폰"""
+    last = first + COUNT - 1
+    return {"주문": {state: int(count) for state, count in sql(
+                f"SELECT state, COUNT(*) FROM saga_market.market_orders WHERE buyer_id BETWEEN {first} AND {last} GROUP BY state")},
+            "예약된 재고": int(sql(f"SELECT SUM(reserved_stock) FROM saga_product.products WHERE id BETWEEN {first} AND {last}")[0][0]),
+            "사용된 쿠폰": int(sql(f"""SELECT COUNT(*) FROM saga_market.market_member_coupons
+                WHERE status = 'USED' AND member_id BETWEEN {first} AND {last}""")[0][0])}
 
 
 def together(*scenarios):
@@ -407,6 +532,13 @@ def faults():
     report = together(stock_race, unpaid, lost_response, late_approval, refund)
     dlq = run("docker", "exec", "thock-saga-kafka", "rpk", "topic", "describe", "market.order.stock.changed.dlq", "-p")
     report["DLQ에 남은 이벤트"] = int(dlq.split("\n")[1].split()[-1])
+    report["redeliver"] = redeliver()
+    return report
+
+
+def saga():
+    report = together(slow_reservation, wallet_failure)
+    report["market_crash"] = market_crash(3001)
     report["redeliver"] = redeliver()
     return report
 
@@ -514,19 +646,20 @@ def orders():
 
 if __name__ == "__main__":
     name, repo, groups = sys.argv[1], sys.argv[2], sys.argv[3:]
-    Thread(target=PgServer(("127.0.0.1", 18090), FakePg).serve_forever, daemon=True).start()
+    for port, handler in ((18090, FakePg), (18091, ProductProxy)):
+        Thread(target=Server(("127.0.0.1", port), handler).serve_forever, daemon=True).start()
     for group in groups:
         logs = tempfile.mkdtemp(prefix=f"saga-{name}-{group}-")
         print(f"[{group}] 로그: {logs}", flush=True)
-        services = []
         try:
             # 장애 시나리오는 정합성만 보려고 커넥션 풀을 넉넉히 준다. 풀 고갈은 approvals에서 기본값(10개)으로 따로 잰다
-            start_all(services, repo, logs, *(["--spring.datasource.hikari.maximum-pool-size=50"] if group in ("faults", "refunds") else []))
-            report = {"faults": faults, "refunds": refunds, "kafka": kafka, "approvals": approvals, "orders": orders}[group]()
+            start_all(repo, logs, "http://127.0.0.1:18091" if group == "saga" else PRODUCT,
+                      *(["--spring.datasource.hikari.maximum-pool-size=50"] if group in ("faults", "refunds", "saga") else []))
+            report = {"faults": faults, "refunds": refunds, "saga": saga, "kafka": kafka, "approvals": approvals, "orders": orders}[group]()
         finally:
-            for service in services:
+            for service in services.values():
                 service.terminate()
-            for service in services:
+            for service in services.values():
                 service.wait(30)
             compose("down")
         output = HERE.parent / "results" / f"{name}-{group}.json"

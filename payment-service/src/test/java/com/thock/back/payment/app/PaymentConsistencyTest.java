@@ -294,6 +294,7 @@ class PaymentConsistencyTest extends PaymentIntegrationTest {
 
         listener.handle(event);
         listener.handle(event);
+        assertThat(statusOf(orderId)).isEqualTo(PaymentStatus.CANCELED);
         cancelBeforePayment(orderId); // 실패를 알게 된 market이 주문을 취소하면서 보낸다
 
         assertThat(walletBalance()).isEqualTo(9_000L);
