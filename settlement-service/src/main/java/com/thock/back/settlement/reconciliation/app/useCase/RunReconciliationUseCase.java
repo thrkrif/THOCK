@@ -60,7 +60,7 @@ public class RunReconciliationUseCase {
 
         Map<String, Long> pgSumMap = pgList.stream()
                 .collect(Collectors.groupingBy(
-                        pg -> pg.getMerchantUid() + "_" + pg.getPgStatus().name(),
+                        pg -> pg.getOrderNo() + "_" + pg.getPgStatus().name(),
                         Collectors.summingLong(pg -> pg.getPaymentAmount().amount())
                 ));
 
@@ -74,18 +74,18 @@ public class RunReconciliationUseCase {
         // 이날 PG 데이터에 나온 주문번호의 SalesLog 를 IN 조회로 한 번에(청크 단위) 읽어 메모리에서 묶는다.
         // findByOrderNoAndTransactionType(no, type) 결과 = findByOrderNo(no) 결과를 type 으로 거른 것과 같다.
         Map<String, List<SalesLog>> logsByOrderNo = loadSalesLogsByOrderNo(
-                pgList.stream().map(PgSalesRaw::getMerchantUid).collect(Collectors.toCollection(LinkedHashSet::new))
+                pgList.stream().map(PgSalesRaw::getOrderNo).collect(Collectors.toCollection(LinkedHashSet::new))
         );
         // 로그용 대표 PG 건: 키(주문번호_상태)별 첫 번째 PG 건 (기존: 키마다 pgList 전체를 다시 훑음)
         Map<String, PgSalesRaw> samplePgByKey = new HashMap<>();
         for (PgSalesRaw pg : pgList) {
-            samplePgByKey.putIfAbsent(pg.getMerchantUid() + "_" + pg.getPgStatus().name(), pg);
+            samplePgByKey.putIfAbsent(pg.getOrderNo() + "_" + pg.getPgStatus().name(), pg);
         }
 
         // 여기서 key = 주문번호_PG상태
         for (String key : processedKeys) {
             String[] split = key.split("_");
-            String merchantUid = split[0];
+            String orderNo = split[0];
             PgStatus pgStatus = PgStatus.valueOf(split[1]);
             Long pgTotalAmount = pgSumMap.get(key);
 
@@ -93,7 +93,7 @@ public class RunReconciliationUseCase {
             TransactionType targetType = convertToTransactionType(pgStatus);
             if (targetType == null) continue;
 
-            List<SalesLog> sameOrderLogs = logsByOrderNo.getOrDefault(merchantUid, List.of());
+            List<SalesLog> sameOrderLogs = logsByOrderNo.getOrDefault(orderNo, List.of());
             List<SalesLog> internalLogs = sameOrderLogs.stream()
                     .filter(salesLog -> salesLog.getTransactionType() == targetType)
                     .toList();
@@ -181,7 +181,7 @@ public class RunReconciliationUseCase {
     private void saveMismatchLog(ReconciliationResult job, PgSalesRaw pg, SalesLog internal,
                                  Money calculatedInternalAmount, MismatchType type, String reason) {
 
-        String orderNo = (pg != null) ? pg.getMerchantUid() : internal.getOrderNo();
+        String orderNo = (pg != null) ? pg.getOrderNo() : internal.getOrderNo();
         String pgKey = (pg != null) ? pg.getPgKey() : null;
         Money pgAmount = (pg != null && pg.getPaymentAmount() != null) ? pg.getPaymentAmount() : Money.zero();
 

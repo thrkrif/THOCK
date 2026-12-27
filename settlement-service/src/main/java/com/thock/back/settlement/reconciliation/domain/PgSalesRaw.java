@@ -5,6 +5,7 @@ import com.thock.back.settlement.reconciliation.domain.enums.PaymentMethod;
 import com.thock.back.settlement.reconciliation.domain.enums.PgStatus;
 import com.thock.back.settlement.shared.money.Money;
 import com.thock.back.settlement.shared.money.MoneyAttributeConverter;
+import com.thock.back.shared.payment.domain.PgOrderNumber;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -60,5 +61,10 @@ public class PgSalesRaw extends BaseCreatedTime {
         this.paymentAmount = paymentAmount;
         this.pgStatus = pgStatus;
         this.transactedAt = transactedAt;
+    }
+
+    /** 우리 주문 번호. 결제창을 열 때마다 PG 주문 번호 뒤에 붙인 구분값을 뗀다. */
+    public String getOrderNo() {
+        return PgOrderNumber.toOrderNumber(merchantUid);
     }
 }
