@@ -274,6 +274,11 @@ public class Order extends BaseIdAndTime {
         log.info("🚫 상품 부분 취소: orderId={}, count={}, reason={}",
                 getId(), orderItemIds.size(), cancelReasonType);
 
+        // 앞선 취소에서 낸 돈을 이미 모두 돌려줬다. 그 환불이 끝날 때 이 상품도 함께 환불 완료가 된다
+        if (refundAmount == 0 && this.totalSalePrice > 0) {
+            return;
+        }
+
         // 5. 결제 완료 후에만 환불 이벤트 (한 번만 발행)
         if (this.isPaid()) {
             publishPaymentCancelRequest(
@@ -500,7 +505,16 @@ public class Order extends BaseIdAndTime {
         });
     }
 
+    // 쿠폰을 쓴 주문은 상품 금액의 합이 낸 돈보다 크다. 나눠서 취소해도 낸 돈까지만 돌려준다
     private Long calculateRefundAmount(List<OrderItem> orderItems) {
+        List<OrderItem> canceledBefore = this.items.stream()
+                .filter(item -> item.getState() == OrderItemState.CANCELLED)
+                .toList();
+        long refundable = Math.max(this.totalSalePrice - sumSalePrice(canceledBefore), 0L);
+        return Math.min(sumSalePrice(orderItems), refundable);
+    }
+
+    private long sumSalePrice(List<OrderItem> orderItems) {
         return orderItems.stream()
                 .mapToLong(OrderItem::getTotalSalePrice)
                 .sum();
