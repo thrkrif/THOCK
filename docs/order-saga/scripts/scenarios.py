@@ -28,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from urllib.parse import unquote
 
 HERE = Path(__file__).resolve().parent
 MARKET, PAYMENT = "http://127.0.0.1:18083", "http://127.0.0.1:18084"
@@ -49,6 +50,13 @@ class FakePg(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     ledger = {}  # 주문 번호: [승인 금액, 취소 금액]
 
+    def do_GET(self):
+        """결제 조회. 승인한 적이 없는 결제는 토스처럼 404로 답한다."""
+        number = unquote(self.path.rsplit("/", 1)[1]).split("/")[1]
+        if number not in self.ledger:
+            return self.reply({"code": "NOT_FOUND_PAYMENT", "message": "존재하지 않는 결제 정보 입니다."}, 404)
+        return self.reply({"status": "DONE", "orderId": number, "totalAmount": self.ledger[number][0]})
+
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if not self.path.endswith("/confirm"):
@@ -60,11 +68,11 @@ class FakePg(BaseHTTPRequestHandler):
         if body["paymentKey"].startswith("lost"):
             self.close_connection = True
             return None
-        return self.reply({"status": "DONE", "totalAmount": body["amount"]})
+        return self.reply({"status": "DONE", "orderId": body["orderId"], "totalAmount": body["amount"]})
 
-    def reply(self, body):
+    def reply(self, body, status=200):
         data = json.dumps(body).encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
