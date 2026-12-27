@@ -17,5 +17,5 @@
 |---|---|
 | [scripts/scenarios.py](scripts/scenarios.py) | 세 서비스를 전용 MySQL, Kafka, 가짜 PG에 붙여 실행하고 장애를 일으킨다. 실행 방법은 파일 첫머리에 있다 |
 | [scripts/invariants.sql](scripts/invariants.sql) | 시나리오가 끝난 뒤 지켜져야 할 조건과 위반 건수 |
-| [scripts/toss_retry_check.py](scripts/toss_retry_check.py) | 토스 테스트 환경에서 승인이 거절된 주문 번호로 다시 결제할 수 있는지 확인한다 |
+| [scripts/toss_retry_check.py](scripts/toss_retry_check.py) | 토스 테스트 환경에서 결제에 실패한 주문 번호로 다시 결제할 수 있는지 확인한다 |
 | [results/](results) | 측정 원본. `before-*`는 개선 전 결과다 |
