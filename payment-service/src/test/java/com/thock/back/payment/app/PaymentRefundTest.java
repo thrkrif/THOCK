@@ -13,6 +13,7 @@ import com.thock.back.shared.market.dto.OrderDto;
 import com.thock.back.shared.market.event.MarketOrderBeforePaymentCanceledEvent;
 import com.thock.back.shared.market.event.MarketOrderPaymentCompletedEvent;
 import com.thock.back.shared.market.event.MarketOrderPaymentRequestCanceledEvent;
+import com.thock.back.shared.member.domain.MemberState;
 import com.thock.back.shared.payment.dto.BeforePaymentCancelRequestDto;
 import com.thock.back.shared.payment.dto.PaymentCancelRequestDto;
 import com.thock.back.shared.payment.dto.RefundResponseDto;
@@ -254,6 +255,23 @@ class PaymentRefundTest extends PaymentIntegrationTest {
     }
 
     @Test
+    @DisplayName("정지된 회원에게 돌려주지 못한 예치금은 남겨 두고, 정지가 풀리면 이어서 돌려준다")
+    void walletOfInactiveMember_isRefundedLater() throws Exception {
+        String orderId = givenPaid(7_000L, 3_000L);
+
+        setMemberState(MemberState.INACTIVE);
+        refund(orderId, 10_000L);
+        assertThat(walletBalance()).isZero();
+        verifyCompleted(orderId, 10_000L, 0);
+
+        setMemberState(MemberState.ACTIVE);
+        retryNow(orderId);
+        assertThat(walletBalance()).isEqualTo(3_000L);
+        assertThat(TOSS.cancelRequests()).hasSize(1);
+        verifyCompleted(orderId, 10_000L, 1);
+    }
+
+    @Test
     @DisplayName("앞선 환불이 끝나기 전에는 같은 결제의 다음 환불을 시작하지 않지만, 다른 결제의 환불은 막지 않는다")
     void laterRefundOfSamePayment_waits() throws Exception {
         String blocked = givenPaid(30_000L, 0L);
@@ -380,6 +398,10 @@ class PaymentRefundTest extends PaymentIntegrationTest {
             scheduler.processRefunds();
         }
         assertThat(refundsOf(orderId)).extracting(PaymentRefund::getStatus).containsOnly(RefundStatus.COMPLETED);
+    }
+
+    private void setMemberState(MemberState state) {
+        jdbcTemplate.update("update payment_members set state = ? where id = ?", state.name(), memberId);
     }
 
     private List<PaymentRefund> refundsOf(String orderId) {
