@@ -3,7 +3,6 @@ package com.thock.back.payment.in;
 import com.thock.back.global.security.AuthUser;
 import com.thock.back.global.security.AuthenticatedUser;
 import com.thock.back.payment.app.PaymentAccountWithdrawUseCase;
-import com.thock.back.payment.app.PaymentConfirmAndRefundUseCase;
 import com.thock.back.payment.app.PaymentFacade;
 import com.thock.back.payment.domain.dto.request.PaymentConfirmRequestDto;
 import com.thock.back.payment.domain.dto.response.PaymentConfirmResponseDto;

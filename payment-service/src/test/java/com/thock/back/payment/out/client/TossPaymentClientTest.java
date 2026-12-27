@@ -21,8 +21,8 @@ import java.util.Base64;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 토스 응답을 "승인됐다 / 승인되지 않았다 / 모른다"로 나누는 기준을 확인한다.
- * 모르는 결과를 승인되지 않은 것으로 판단하면 돈이 나간 결제를 되돌리게 된다.
+ * 토스 응답을 "됐다 / 되지 않았다 / 모른다"로 나누는 기준을 확인한다.
+ * 모르는 결과를 되지 않은 것으로 판단하면 돈이 나간 결제를 되돌리거나 같은 돈을 두 번 취소하게 된다.
  */
 class TossPaymentClientTest {
 
@@ -110,6 +110,47 @@ class TossPaymentClientTest {
     }
 
     @Test
+    @DisplayName("조회하면 취소하고 남은 금액도 돌려준다")
+    void find_balance() {
+        server.enqueue(json(200, """
+                {"status": "PARTIAL_CANCELED", "orderId": "ORDER-1", "totalAmount": 10000, "balanceAmount": 7000}
+                """));
+        server.enqueue(error(500, "FAILED_PAYMENT_INTERNAL_SYSTEM_PROCESSING"));
+
+        assertThat(client.find("key").balance()).isEqualTo(7_000L);
+        assertThat(client.find("key").balance()).isNull();
+    }
+
+    @Test
+    @DisplayName("취소 요청에 금액, 사유, 멱등키를 보낸다")
+    void cancel_success() throws Exception {
+        server.enqueue(json(200, """
+                {"status": "PARTIAL_CANCELED", "orderId": "ORDER-1", "totalAmount": 10000, "balanceAmount": 7000}
+                """));
+
+        assertThat(client.cancel("key", 3_000L, "단순 변심", "refund-1").status()).isEqualTo(PgCancelResult.Status.CANCELED);
+
+        RecordedRequest request = server.takeRequest();
+        assertThat(request.getPath()).isEqualTo("/v1/payments/key/cancel");
+        assertThat(request.getHeader("Idempotency-Key")).isEqualTo("refund-1");
+        assertThat(request.getBody().readUtf8()).contains("\"cancelAmount\":3000", "\"cancelReason\":\"단순 변심\"");
+    }
+
+    @ParameterizedTest(name = "{0} {1} -> {2}")
+    @CsvSource({
+            "403, NOT_CANCELABLE_AMOUNT, FAILED",
+            "400, PROVIDER_ERROR, FAILED",
+            "500, FAILED_REFUND_PROCESS, FAILED",
+            "409, IDEMPOTENT_REQUEST_PROCESSING, UNKNOWN",
+    })
+    @DisplayName("취소 오류 중 앞선 요청을 처리하고 있다는 응답만 결과를 모르는 것으로 본다")
+    void cancel_error(int httpStatus, String code, PgCancelResult.Status expected) {
+        server.enqueue(error(httpStatus, code));
+
+        assertThat(client.cancel("key", 3_000L, "단순 변심", "refund-1").status()).isEqualTo(expected);
+    }
+
+    @Test
     @DisplayName("응답이 제한 시간 안에 오지 않거나, 끊기거나, 읽을 수 없으면 결과를 모르는 것으로 본다")
     void unreadableResponse_isUnknown() {
         server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE));
@@ -120,7 +161,9 @@ class TossPaymentClientTest {
         for (int i = 0; i < 4; i++) {
             assertThat(client.confirm("key", "ORDER-1", 10_000L).status()).isEqualTo(Status.UNKNOWN);
         }
-        assertThat(server.getRequestCount()).isEqualTo(4);
+        server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST));
+        assertThat(client.cancel("key", 3_000L, "단순 변심", "refund-1").status()).isEqualTo(PgCancelResult.Status.UNKNOWN);
+        assertThat(server.getRequestCount()).isEqualTo(5);
     }
 
     @Test

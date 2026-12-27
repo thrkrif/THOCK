@@ -9,7 +9,6 @@ import com.thock.back.payment.domain.dto.response.PaymentConfirmResponseDto;
 import com.thock.back.payment.domain.dto.response.PaymentLogResponseDto;
 import com.thock.back.payment.domain.dto.response.RevenueLogResponseDto;
 import com.thock.back.payment.domain.dto.response.WalletLogResponseDto;
-import com.thock.back.payment.out.PaymentRepository;
 import com.thock.back.shared.common.dto.DefaultResponseDto;
 import com.thock.back.shared.market.dto.OrderDto;
 import com.thock.back.shared.member.dto.MemberDto;
@@ -31,10 +30,10 @@ public class PaymentFacade {
     private final PaymentRequestedOrderPaymentUseCase paymentRequestedOrderPaymentUseCase;
     private final PaymentCompletedOrderPaymentUseCase paymentCompletedOrderPaymentUseCase;
     private final PaymentSettlementCompleteUseCase paymentSettlementCompleteUseCase;
-    private final PaymentRepository paymentRepository;
     private final PaymentFindUseCase paymentFindUseCase;
     private final PaymentConfirmUseCase paymentConfirmUseCase;
-    private final PaymentConfirmAndRefundUseCase paymentConfirmAndRefundUseCase;
+    private final PaymentCancelBeforePaymentUseCase paymentCancelBeforePaymentUseCase;
+    private final PaymentRefundTransaction paymentRefundTransaction;
     private final PaymentAccountWithdrawUseCase paymentAccountWithdrawUseCase;
 
     @Transactional
@@ -53,25 +52,10 @@ public class PaymentFacade {
         paymentCompletedOrderPaymentUseCase.completedOrderPayment(order);
     }
 
-    // 취소 이벤트 발행되면 토스 결제인지 일반 결제인지 체크하는 곳
+    // 요청을 저장만 한다. PG 취소는 PaymentRefundScheduler가 트랜잭션 밖에서 처리한다
     @Transactional
-    public void canceledPayment(PaymentCancelRequestDto dto) {
-        Long pgAmount = paymentRepository.findByOrderId(dto.orderId()).get().getPgAmount();
-        if(pgAmount > 0) { // 토스페이먼츠 결제
-            this.canceledOrderTossPayment(dto);
-            return;
-        }
-        this.canceledOrderPayment(dto);
-    }
-
-    @Transactional
-    public void canceledOrderPayment(PaymentCancelRequestDto dto) {
-        paymentConfirmAndRefundUseCase.cancelPayment(dto);
-    }
-
-    @Transactional
-    public void canceledOrderTossPayment(PaymentCancelRequestDto dto) {
-        paymentConfirmAndRefundUseCase.cancelToss(dto);
+    public void requestRefund(PaymentCancelRequestDto dto) {
+        paymentRefundTransaction.request(dto);
     }
 
     @Transactional
@@ -126,6 +110,6 @@ public class PaymentFacade {
 
     @Transactional
     public void canceledBeforePayment(String orderId) {
-        paymentConfirmAndRefundUseCase.cancelBeforePayment(orderId);
+        paymentCancelBeforePaymentUseCase.cancelBeforePayment(orderId);
     }
 }

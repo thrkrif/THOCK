@@ -5,6 +5,7 @@ import com.thock.back.shared.market.event.MarketOrderPaymentCompletedEvent;
 import com.thock.back.shared.market.event.MarketOrderPaymentRequestCanceledEvent;
 import com.thock.back.shared.market.event.MarketOrderPaymentRequestedEvent;
 import com.thock.back.shared.member.event.MemberJoinedEvent;
+import com.thock.back.shared.payment.dto.PaymentCancelRequestDto;
 import com.thock.back.shared.settlement.event.SettlementCompletedEvent;
 import org.springframework.stereotype.Component;
 
@@ -36,12 +37,12 @@ public class PaymentInboundEventIdempotencyKeyResolver {
     }
 
     public String marketOrderPaymentRequestCanceled(MarketOrderPaymentRequestCanceledEvent event) {
-        return String.join(":",
-                "market-order-payment-request-canceled",
-                event.dto().orderId(),
-                String.valueOf(event.dto().amount()),
-                String.valueOf(event.dto().cancelReason())
-        );
+        PaymentCancelRequestDto request = event.dto();
+        // ID가 없던 때 발행된 이벤트는 예전 키를 그대로 쓴다. 이미 처리한 이벤트가 다시 와도 알아볼 수 있어야 한다
+        String requestKey = request.refundId() != null
+                ? request.refundId()
+                : request.amount() + ":" + request.cancelReason();
+        return String.join(":", "market-order-payment-request-canceled", request.orderId(), requestKey);
     }
 
     public String marketOrderBeforePaymentCanceled(MarketOrderBeforePaymentCanceledEvent event) {

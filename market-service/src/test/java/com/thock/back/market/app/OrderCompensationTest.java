@@ -59,7 +59,6 @@ import static org.mockito.Mockito.mock;
 class OrderCompensationTest {
 
     private static final String ORDER_FLOW = "주문 Saga 4단계(주문 흐름 전환)에서 고치면서 켠다";
-    private static final String REFUND = "주문 Saga 1단계(환불)에서 고치면서 켠다";
     private static final AtomicLong MEMBER_ID = new AtomicLong();
 
     @Autowired
@@ -105,7 +104,6 @@ class OrderCompensationTest {
     }
 
     @Test
-    @Disabled(REFUND)
     @DisplayName("[8] 가격이 같은 상품을 같은 사유로 따로 취소해도 서로 구분되는 환불 요청이 발행된다")
     void partialCancelsOfSamePrice_areDistinguishable() {
         Order order = givenOrder(true, 10_000L, 10_000L, 10_000L);

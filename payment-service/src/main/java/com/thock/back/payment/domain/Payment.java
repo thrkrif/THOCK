@@ -80,6 +80,11 @@ public class Payment extends BaseIdAndTime {
         return amount - pgAmount;
     }
 
+    /** 지금까지 이만큼 환불했을 때 PG에 남아 있는 금액. PG로 낸 돈부터 돌려준다 */
+    public long pgBalanceAfter(long refunded) {
+        return Math.max(pgAmount - refunded, 0);
+    }
+
     /** 이 결제 키로 승인을 요청했고 아직 결과를 모르는지 */
     public boolean isConfirming(String paymentKey) {
         return status == PaymentStatus.PG_PENDING && paymentKey.equals(this.paymentKey);
@@ -96,11 +101,11 @@ public class Payment extends BaseIdAndTime {
         this.paymentKey = paymentKey;
     }
 
-    public boolean updatePaymentRefundedAmount(Long amount){
-        if (this.refundedAmount+amount>this.amount){
+    public void refund(Long amount) {
+        if (this.refundedAmount + amount > this.amount) {
             throw new CustomException(ErrorCode.INVALID_REFUND_AMOUNT);
         }
         this.refundedAmount += amount;
-        return true;
+        this.status = this.refundedAmount.equals(this.amount) ? PaymentStatus.CANCELED : PaymentStatus.PARTIALLY_CANCELED;
     }
 }

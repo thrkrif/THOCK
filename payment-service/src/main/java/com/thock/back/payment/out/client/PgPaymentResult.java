@@ -5,9 +5,10 @@ package com.thock.back.payment.out.client;
  *
  * @param pgOrderNumber PG에 보냈던 주문 번호. 오류 응답이면 null이다
  * @param amount        결제 금액. 오류 응답이면 null이다
+ * @param balance       결제 금액 중 아직 취소하지 않고 남은 금액. 오류 응답이면 null이다
  * @param reason        PG의 결제 상태나 오류 내용. 로그에 남긴다
  */
-public record PgPaymentResult(Status status, String pgOrderNumber, Long amount, String reason) {
+public record PgPaymentResult(Status status, String pgOrderNumber, Long amount, Long balance, String reason) {
 
     public enum Status {
         APPROVED,      // 승인됐다. 돈이 나갔다
@@ -17,6 +18,6 @@ public record PgPaymentResult(Status status, String pgOrderNumber, Long amount, 
     }
 
     static PgPaymentResult withoutPayment(Status status, String reason) {
-        return new PgPaymentResult(status, null, null, reason);
+        return new PgPaymentResult(status, null, null, null, reason);
     }
 }

@@ -517,7 +517,8 @@ public class Order extends BaseIdAndTime {
         PaymentCancelRequestDto cancelDto = new PaymentCancelRequestDto(
                 this.orderNumber,
                 cancelReasonMessage,
-                cancelAmount
+                cancelAmount,
+                UUID.randomUUID().toString()
         );
         publishEvent(new MarketOrderPaymentRequestCanceledEvent(cancelDto));
     }

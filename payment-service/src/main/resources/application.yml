@@ -11,11 +11,11 @@ spring:
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
 
-  # PG 조회(PaymentConfirmScheduler)가 오래 걸려도 아웃박스 발행이 밀리지 않게 한다. 기본값은 1개다
+  # PG를 호출하는 두 스케줄러(결제 확인, 환불)가 함께 오래 걸려도 아웃박스 발행이 밀리지 않게 한다. 기본값은 1개다
   task:
     scheduling:
       pool:
-        size: 2
+        size: 3
 
   jpa:
     # 켜 두면 트랜잭션이 끝난 뒤에도 PG 응답을 기다리는 동안 커넥션을 쥐고 있다
