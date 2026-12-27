@@ -1,62 +1,58 @@
 package com.thock.back.market.app.scheduler;
 
+import com.thock.back.market.app.MarketCancelOrderPaymentUseCase;
 import com.thock.back.market.domain.Order;
 import com.thock.back.market.domain.OrderState;
 import com.thock.back.market.out.repository.OrderRepository;
+import com.thock.back.shared.market.domain.CancelReasonType;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
 import java.util.List;
 
+/**
+ * 기한 안에 끝나지 않은 주문을 취소한다.
+ * 주문마다 트랜잭션을 따로 열어, 한 건이 실패해도 나머지는 계속 처리한다.
+ */
 @Component
 @RequiredArgsConstructor
 @Slf4j
 public class OrderTimeoutScheduler {
 
     private final OrderRepository orderRepository;
-    private final OrderTimeoutCancelWorker orderTimeoutCancelWorker;
+    private final MarketCancelOrderPaymentUseCase marketCancelOrderPaymentUseCase;
 
-    @Value("${market.order.payment-timeout-minutes:30}")
+    /** 재고 예약 요청은 다시 보내는 것까지 합쳐도 몇 초 안에 끝난다. 이 시간이 지났으면 예약하다가 서버가 멈춘 것이다 */
+    @Value("${market.order.stock-timeout-minutes:1}")
+    private int stockTimeoutMinutes;
+
+    @Value("${market.order.payment-timeout-minutes:15}")
     private int paymentTimeoutMinutes;
 
-    /**
-     * 미결제 주문 타임아웃 처리
-     * 결제 요청 후 30분 경과한 주문을 자동으로 취소
-     *
-     * 중요:
-     * - 메서드 전체를 하나의 트랜잭션으로 묶지 않는다.
-     *   - 30분 경과한 주문들이 많다고 가정
-     *   - 그 중에서 1개라도 어떤 사용자가 명시적 취소하다가 동시에 취소 처리가 된다면 ? 전부 롤백 되면 안되잖음
-     * - 주문 1건은 worker에서 REQUIRES_NEW 트랜잭션으로 처리한다.
-     * - 따라서 한 건 충돌/실패가 나도 나머지 주문 처리는 계속된다.
-     */
     @Scheduled(fixedDelayString = "${market.order.timeout-check-interval-ms:60000}")
     public void cancelExpiredOrders() {
-        LocalDateTime expiredTime = LocalDateTime.now().minusMinutes(paymentTimeoutMinutes);
+        LocalDateTime now = LocalDateTime.now();
+        cancelAll(orderRepository.findByStateAndCreatedAtBefore(
+                OrderState.PENDING_STOCK, now.minusMinutes(stockTimeoutMinutes)), CancelReasonType.STOCK_CHECK_FAILED);
+        cancelAll(orderRepository.findByStateAndRequestPaymentDateBefore(
+                OrderState.PENDING_PAYMENT, now.minusMinutes(paymentTimeoutMinutes)), CancelReasonType.PAYMENT_TIMEOUT);
+    }
 
-        List<Order> expiredOrders = orderRepository.findByStateAndRequestPaymentDateBefore(
-                OrderState.PENDING_PAYMENT, expiredTime);
-
-        if (expiredOrders.isEmpty()) {
-            return;
-        }
-
-        log.info("⏰ 타임아웃 주문 처리 시작: {}건", expiredOrders.size());
-
+    private void cancelAll(List<Order> expiredOrders, CancelReasonType reason) {
         for (Order order : expiredOrders) {
             try {
-                // 주문 1건은 별도 트랜잭션에서 처리
-                orderTimeoutCancelWorker.cancelOne(order.getId());
+                marketCancelOrderPaymentUseCase.cancelBySystem(order.getOrderNumber(), reason);
+                log.info("⏰ 기한이 지난 주문 취소: orderNumber={}, reason={}", order.getOrderNumber(), reason);
+            } catch (OptimisticLockingFailureException e) {
+                log.info("⏰ 결제나 사용자의 취소가 먼저 처리되어 넘어갑니다: orderNumber={}", order.getOrderNumber());
             } catch (Exception e) {
-                // worker 밖으로 올라온 예외는 해당 건만 로그 후 다음 주문 처리
-                log.error("⏰ 타임아웃 주문 취소 실패: orderId={}, error={}", order.getId(), e.getMessage(), e);
+                log.error("⏰ 기한이 지난 주문 취소 실패: orderNumber={}", order.getOrderNumber(), e);
             }
         }
-
-        log.info("⏰ 타임아웃 주문 처리 완료: {}건", expiredOrders.size());
     }
 }

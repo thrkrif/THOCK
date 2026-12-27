@@ -5,6 +5,8 @@ import com.thock.back.global.exception.ErrorCode;
 import com.thock.back.market.domain.Cart;
 import com.thock.back.market.domain.MarketMember;
 import com.thock.back.market.out.api.dto.ProductInfo;
+import com.thock.back.market.out.api.dto.StockReservationRequest;
+import com.thock.back.market.out.api.dto.StockReservationResult;
 import com.thock.back.market.out.api.dto.WalletInfo;
 import com.thock.back.market.out.client.PaymentWalletClient;
 import com.thock.back.market.out.client.ProductClient;
@@ -73,6 +75,10 @@ public class MarketSupport {
         }
 
         return products;
+    }
+
+    public StockReservationResult reserveStock(StockReservationRequest request) {
+        return recordExternalApiCall("product-client", "reserveStock", () -> productClient.reserveStock(request));
     }
 
     public WalletInfo getWallet(Long memberId) {

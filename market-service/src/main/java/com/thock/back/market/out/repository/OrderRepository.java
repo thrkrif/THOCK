@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -23,11 +24,14 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
             "from Order o where o.buyer.id = :buyerId")
     Page<OrderListRow> findListByBuyerId(@Param("buyerId") Long buyerId, Pageable pageable);
 
+    // 타임아웃 스케줄러용: 재고 예약을 끝내지 못하고 남은 주문 조회
+    List<Order> findByStateAndCreatedAtBefore(OrderState state, LocalDateTime before);
+
     // 타임아웃 스케줄러용: 결제 요청 후 N분 경과한 미결제 주문 조회
     List<Order> findByStateAndRequestPaymentDateBefore(OrderState state, LocalDateTime before);
 
     // 미결제 주문 존재 여부 확인 (중복 주문 방지용)
-    boolean existsByBuyerIdAndState(Long buyerId, OrderState state);
+    boolean existsByBuyerIdAndStateIn(Long buyerId, Collection<OrderState> states);
 
     Optional<Order> findByBuyerIdAndIdempotencyKey(Long buyerId, String idempotencyKey);
 

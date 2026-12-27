@@ -90,12 +90,15 @@ public enum ErrorCode {
     ORDER_CANNOT_REFUND("ORDER-400-4", "환불이 불가능한 상태입니다.", HttpStatus.BAD_REQUEST),
     ORDER_NO_ITEMS_SELECTED("ORDER-400-5    ", "주문할 상품을 선택해주세요.", HttpStatus.BAD_REQUEST),
     ORDER_IDEMPOTENCY_KEY_REQUIRED("ORDER-400-6", "멱등성 키는 필수입니다.", HttpStatus.BAD_REQUEST),
+    ORDER_PARTIAL_CANCEL_NOT_ALLOWED("ORDER-400-7", "결제하기 전에는 주문 전체만 취소할 수 있습니다.", HttpStatus.BAD_REQUEST),
     ORDER_USER_FORBIDDEN("ORDER-403-1", "주문 취소할 권한이 없습니다.", HttpStatus.FORBIDDEN),
     ORDER_ACCESS_DENIED("ORDER-403-2", "본인의 주문이 아닙니다.", HttpStatus.FORBIDDEN),
     ORDER_NOT_FOUND("ORDER-404-1", "주문을 찾을 수 없습니다", HttpStatus.NOT_FOUND),
     ORDER_ITEM_NOT_FOUND("ORDER-404-1", "주문 상품을 찾을 수 없습니다", HttpStatus.NOT_FOUND),
     ORDER_PENDING_EXISTS("ORDER-409-1", "이미 결제 대기 중인 주문이 있습니다.", HttpStatus.CONFLICT),
     ORDER_CONCURRENT_MODIFICATION("ORDER-409-2", "주문 처리 중 동시성 충돌이 발생했습니다. 잠시 후 다시 시도해주세요.", HttpStatus.CONFLICT),
+    ORDER_IN_PROGRESS("ORDER-409-3", "주문을 처리하고 있습니다. 잠시 후 다시 확인해주세요.", HttpStatus.CONFLICT),
+    ORDER_ALREADY_CANCELLED("ORDER-409-4", "취소된 주문입니다. 새로 주문해주세요.", HttpStatus.CONFLICT),
     ORDER_WALLET_API_FAILED("WALLET-500-1", "지갑 정보를 불러올 수 없습니다.", HttpStatus.INTERNAL_SERVER_ERROR),
 
     // ===== 배송 =====

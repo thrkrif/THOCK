@@ -3,6 +3,7 @@ package com.thock.back.market.in.idempotency;
 import com.thock.back.shared.member.event.MemberJoinedEvent;
 import com.thock.back.shared.member.event.MemberModifiedEvent;
 import com.thock.back.shared.payment.event.PaymentCompletedEvent;
+import com.thock.back.shared.payment.event.PaymentFailedEvent;
 import com.thock.back.shared.payment.event.PaymentRefundCompletedEvent;
 import org.springframework.stereotype.Component;
 
@@ -27,6 +28,14 @@ public class MarketInboundEventIdempotencyKeyResolver {
     public String paymentCompleted(PaymentCompletedEvent event) {
         return String.join(":",
                 "payment-completed",
+                event.payment().orderId(),
+                String.valueOf(event.payment().id())
+        );
+    }
+
+    public String paymentFailed(PaymentFailedEvent event) {
+        return String.join(":",
+                "payment-failed",
                 event.payment().orderId(),
                 String.valueOf(event.payment().id())
         );

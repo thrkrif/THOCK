@@ -4,6 +4,7 @@ import com.thock.back.global.config.GlobalConfig;
 import com.thock.back.global.eventPublisher.EventPublisher;
 import com.thock.back.global.exception.CustomException;
 import com.thock.back.global.exception.ErrorCode;
+import com.thock.back.market.coupon.app.CouponService;
 import com.thock.back.market.domain.*;
 import com.thock.back.market.out.repository.OrderCancelHistoryRepository;
 import com.thock.back.market.out.repository.OrderRepository;
@@ -43,6 +44,9 @@ class MarketCancelOrderPaymentUseCaseTest {
 
     @Mock
     private OrderCancelHistoryRepository orderCancelHistoryRepository;
+
+    @Mock
+    private CouponService couponService;
 
     @Captor
     private ArgumentCaptor<List<OrderCancelHistory>> historyCaptor;
@@ -104,10 +108,11 @@ class MarketCancelOrderPaymentUseCaseTest {
         throw new NoSuchFieldException("id field not found");
     }
 
-    private void setOrderPaymentInProgress(Order order) throws Exception {
-        Field requestPaymentDateField = Order.class.getDeclaredField("requestPaymentDate");
-        requestPaymentDateField.setAccessible(true);
-        requestPaymentDateField.set(order, LocalDateTime.now());
+    private Order createPaidOrder(Long orderId, int itemCount) throws Exception {
+        Order order = createOrder(orderId, itemCount);
+        order.requestPayment(0L);
+        order.completePayment();
+        return order;
     }
 
     @Nested
@@ -121,7 +126,7 @@ class MarketCancelOrderPaymentUseCaseTest {
             Long memberId = 1L;
             Long orderId = 1L;
             Order order = createOrder(orderId, 3); // 3개 아이템
-            setOrderPaymentInProgress(order);
+            order.requestPayment(0L);
 
             given(orderRepository.findById(orderId)).willReturn(Optional.of(order));
 
@@ -149,7 +154,7 @@ class MarketCancelOrderPaymentUseCaseTest {
             Long memberId = 1L;
             Long orderId = 1L;
             Order order = createOrder(orderId, 2);
-            setOrderPaymentInProgress(order);
+            order.requestPayment(0L);
 
             given(orderRepository.findById(orderId)).willReturn(Optional.of(order));
 
@@ -222,7 +227,7 @@ class MarketCancelOrderPaymentUseCaseTest {
             // given
             Long memberId = 1L;
             Long orderId = 1L;
-            Order order = createOrder(orderId, 3); // 3개 아이템
+            Order order = createPaidOrder(orderId, 3); // 3개 아이템
             List<Long> cancelItemIds = List.of(1L, 2L); // 2개만 취소
 
             given(orderRepository.findById(orderId)).willReturn(Optional.of(order));
@@ -251,7 +256,7 @@ class MarketCancelOrderPaymentUseCaseTest {
             // given
             Long memberId = 1L;
             Long orderId = 1L;
-            Order order = createOrder(orderId, 3);
+            Order order = createPaidOrder(orderId, 3);
             List<Long> cancelItemIds = List.of(1L);
 
             given(orderRepository.findById(orderId)).willReturn(Optional.of(order));
@@ -273,8 +278,8 @@ class MarketCancelOrderPaymentUseCaseTest {
                     .findFirst().orElseThrow();
 
             assertThat(cancelledItem.getState()).isEqualTo(OrderItemState.CANCELLED);
-            assertThat(remainingItem1.getState()).isEqualTo(OrderItemState.PENDING_PAYMENT);
-            assertThat(remainingItem2.getState()).isEqualTo(OrderItemState.PENDING_PAYMENT);
+            assertThat(remainingItem1.getState()).isEqualTo(OrderItemState.PAYMENT_COMPLETED);
+            assertThat(remainingItem2.getState()).isEqualTo(OrderItemState.PAYMENT_COMPLETED);
         }
 
         @Test

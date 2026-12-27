@@ -11,6 +11,7 @@ import com.thock.back.payment.out.WalletRepository;
 import com.thock.back.shared.market.dto.OrderDto;
 import com.thock.back.shared.payment.dto.PaymentDto;
 import com.thock.back.shared.payment.event.PaymentCompletedEvent;
+import com.thock.back.shared.payment.event.PaymentFailedEvent;
 import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -37,13 +38,17 @@ public class PaymentCompletedOrderPaymentUseCase {
                 });
         log.info("일반 결제 신청 요청- orderId={}, Amount={}", order.orderNumber(), order.totalSalePrice());
 
-        if (wallet.getBalance() < order.totalSalePrice()) {
-            log.error("잔액 부족 - orderId={}, memberId={}, balance={}, required={}",
-                    order.orderNumber(), order.buyerId(), wallet.getBalance(), order.totalSalePrice());
-            throw new CustomException(ErrorCode.WALLET_NOT_WITHDRAW);
+        try {
+            wallet.withdrawBalance(order.totalSalePrice());
+        } catch (CustomException e) {
+            // 잔액이 부족하거나 정지된 회원이면 다시 시도해도 결과가 같다. market에 알려 주문을 취소하게 한다
+            log.warn("예치금 결제 실패 - orderId={}, memberId={}, reason={}",
+                    order.orderNumber(), order.buyerId(), e.getErrorCode().getMessage());
+            Payment failed = paymentRepository.save(new Payment(
+                    0L, member, PaymentStatus.CANCELED, order.orderNumber(), order.totalSalePrice(), ""));
+            eventPublisher.publish(new PaymentFailedEvent(failed.toDto()));
+            return;
         }
-
-        wallet.withdrawBalance(order.totalSalePrice());
         wallet.createBalanceLogEvent(order.totalSalePrice(), EventType.주문_출금);
         walletRepository.save(wallet);
 

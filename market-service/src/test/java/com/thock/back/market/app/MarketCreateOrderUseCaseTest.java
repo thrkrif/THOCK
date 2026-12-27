@@ -38,7 +38,12 @@ import static org.mockito.Mockito.verify;
 @ExtendWith(MockitoExtension.class)
 class MarketCreateOrderUseCaseTest {
 
+    private static final List<OrderState> PENDING_STATES = List.of(OrderState.PENDING_STOCK, OrderState.PENDING_PAYMENT);
+
     private MarketCreateOrderUseCase marketCreateOrderUseCase;
+
+    @Mock
+    private MarketCancelOrderPaymentUseCase marketCancelOrderPaymentUseCase;
 
     @Mock
     private OrderRepository orderRepository;
@@ -62,6 +67,7 @@ class MarketCreateOrderUseCaseTest {
     void setUp() {
         marketCreateOrderUseCase = new MarketCreateOrderUseCase(
                 new OrderCreationTransaction(orderRepository, marketMemberRepository, cartRepository, couponService),
+                marketCancelOrderPaymentUseCase,
                 marketSupport);
     }
 
@@ -84,7 +90,7 @@ class MarketCreateOrderUseCaseTest {
             );
 
             given(marketMemberRepository.findById(memberId)).willReturn(Optional.of(buyer));
-            given(orderRepository.existsByBuyerIdAndState(memberId, OrderState.PENDING_PAYMENT))
+            given(orderRepository.existsByBuyerIdAndStateIn(memberId, PENDING_STATES))
                     .willReturn(true); // 이미 미결제 주문 존재
 
             // when & then
@@ -112,7 +118,7 @@ class MarketCreateOrderUseCaseTest {
             );
 
             given(marketMemberRepository.findById(memberId)).willReturn(Optional.of(buyer));
-            given(orderRepository.existsByBuyerIdAndState(memberId, OrderState.PENDING_PAYMENT))
+            given(orderRepository.existsByBuyerIdAndStateIn(memberId, PENDING_STATES))
                     .willReturn(false); // 미결제 주문 없음
             given(cartRepository.findByBuyer(buyer)).willReturn(Optional.empty());
 
@@ -144,7 +150,7 @@ class MarketCreateOrderUseCaseTest {
             given(marketMemberRepository.findById(memberId)).willReturn(Optional.of(buyer));
 
             // 첫 번째 주문은 성공했다고 가정 (이미 PENDING_PAYMENT 상태)
-            given(orderRepository.existsByBuyerIdAndState(memberId, OrderState.PENDING_PAYMENT))
+            given(orderRepository.existsByBuyerIdAndStateIn(memberId, PENDING_STATES))
                     .willReturn(true);
 
             // when - 두 번째 주문 시도
@@ -177,7 +183,7 @@ class MarketCreateOrderUseCaseTest {
                         assertThat(customException.getErrorCode()).isEqualTo(ErrorCode.ORDER_IDEMPOTENCY_KEY_REQUIRED);
                     });
 
-            verify(orderRepository, never()).existsByBuyerIdAndState(any(), any());
+            verify(orderRepository, never()).existsByBuyerIdAndStateIn(any(), any());
             verify(cartRepository, never()).findByBuyer(any());
         }
 
@@ -212,7 +218,7 @@ class MarketCreateOrderUseCaseTest {
 
             given(marketMemberRepository.findById(memberId)).willReturn(Optional.of(buyer));
             given(marketMemberRepository.findByIdForUpdate(memberId)).willReturn(Optional.of(buyer));
-            given(orderRepository.existsByBuyerIdAndState(memberId, OrderState.PENDING_PAYMENT))
+            given(orderRepository.existsByBuyerIdAndStateIn(memberId, PENDING_STATES))
                     .willReturn(false);
             given(cartRepository.findByBuyer(buyer)).willReturn(Optional.of(cart));
             given(marketSupport.getProducts(List.of(10L))).willReturn(List.of(productInfo));
@@ -253,7 +259,7 @@ class MarketCreateOrderUseCaseTest {
                     });
 
             // 주문 존재 여부 체크도 호출되지 않아야 함
-            verify(orderRepository, never()).existsByBuyerIdAndState(any(), any());
+            verify(orderRepository, never()).existsByBuyerIdAndStateIn(any(), any());
         }
     }
 }

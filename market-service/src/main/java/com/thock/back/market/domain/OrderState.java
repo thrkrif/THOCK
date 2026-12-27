@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 @Getter
 @RequiredArgsConstructor
 public enum OrderState {
+    PENDING_STOCK("재고 확인 중"),
     PENDING_PAYMENT("결제 대기"),
     PAYMENT_COMPLETED("결제 완료"),
     PARTIALLY_SHIPPED("부분 배송"),
@@ -22,17 +23,22 @@ public enum OrderState {
 
     /**
      * 취소/환불 가능한 상태인지 확인
-     * PENDING_PAYMENT : 취소 처리만 하면 됨
+     * PENDING_STOCK, PENDING_PAYMENT : 취소 처리만 하면 됨
      * PAYMENT_COMPLETED, PREPARING : 환불 처리 필요
      * SHIPPING, DELIVERED : 배송 완료 후 7일 이내 + 구매확정 전까지 환불 가능
      * CONFIRMED 이후 : CS/전화 처리
      */
     public boolean isCancellable(){
-        return this == PENDING_PAYMENT ||
+        return isBeforePayment() ||
                 this == PAYMENT_COMPLETED ||
                 this == PREPARING ||
                 this == SHIPPING ||
                 this == DELIVERED;
+    }
+
+    // 아직 결제되지 않아 재고와 쿠폰만 되돌리면 되는 상태인지 확인
+    public boolean isBeforePayment() {
+        return this == PENDING_STOCK || this == PENDING_PAYMENT;
     }
 
     // 구매 확정 가능한 상태인지 확인

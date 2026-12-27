@@ -104,7 +104,7 @@ public class Order extends BaseIdAndTime {
 
         this.buyer = buyer;
         this.orderNumber = generateOrderNumber();
-        this.state = OrderState.PENDING_PAYMENT;
+        this.state = OrderState.PENDING_STOCK;
         this.shippingAddress = new ShippingAddress(
                 shippingAddress.getZipCode(),
                 shippingAddress.getBaseAddress(),
@@ -146,17 +146,18 @@ public class Order extends BaseIdAndTime {
     }
 
     /**
-     * 결제 요청
+     * 결제 요청. 재고를 예약한 뒤에만 부를 수 있다
      * @param balance 사용자 예치금
      * pgAmount : PG로 결제할 금액 (totalSalePrice - balance)
      * pgAmount <= 0: 예치금으로 충분 → MarketOrderPaymentCompletedEvent (pgAmount 없이)
      * pgAmount > 0: PG 결제 필요 → MarketOrderPaymentRequestedEvent (pgAmount 포함)
      */
     public void requestPayment(Long balance) {
-        if (this.state != OrderState.PENDING_PAYMENT) {
+        if (this.state != OrderState.PENDING_STOCK) {
             throw new CustomException(ErrorCode.ORDER_INVALID_STATE);
         }
 
+        this.state = OrderState.PENDING_PAYMENT;
         this.requestPaymentDate = LocalDateTime.now();
 
         Long pgAmount = Math.max(0L, this.totalSalePrice - balance);
@@ -178,14 +179,19 @@ public class Order extends BaseIdAndTime {
 
     /**
      * 결제 완료 처리 (Payment 모듈이 호출)
+     * @return 결제 완료로 바뀌었으면 true. 이미 처리했거나 취소된 주문이면 false
      */
-    public void completePayment() {
-        // 이미 결제 완료면 조용히 무시 (멱등성 보장)
-        if (this.state == OrderState.PAYMENT_COMPLETED) {
+    public boolean completePayment() {
+        // 이미 결제된 주문이면 조용히 무시 (멱등성 보장)
+        if (isPaid()) {
             log.info("이미 결제 완료된 주문 (중복 이벤트 무시): orderNumber={}", orderNumber);
-            return;
+            return false;
         }
 
+        if (this.state == OrderState.CANCELLED) {
+            refundLatePayment();
+            return false;
+        }
 
         if (this.state != OrderState.PENDING_PAYMENT) {
             throw new CustomException(ErrorCode.ORDER_INVALID_STATE);
@@ -202,34 +208,23 @@ public class Order extends BaseIdAndTime {
 
         // Settlement 이벤트 발행 (결제 완료)
         publishSettlementEvent(SettlementEventType.PAYMENT_COMPLETED);
-        // Product 재고 예약 이벤트 발행
-        publishStockEvent(StockEventType.RESERVE, this.items);
+        return true;
     }
 
     /**
-     * 주문 전체 취소 1. 결제 요청 중 취소
-     * PG 결제창 띄워놓고 사용자가 취소(명시적 취소)하거나 결제 안 하고(타임 아웃) 나간 경우
+     * 취소와 결제가 겹쳐, 취소된 주문의 결제가 뒤늦게 완료됐다. 이유를 따지지 않고 받은 돈을 돌려준다.
+     * 정산에서 결제와 환불이 짝을 이루도록 결제 이벤트도 보낸다. 환불만 보내면 팔지 않은 금액이 차감된다.
      */
-    public void cancelRequestPayment(CancelReasonType cancelReasonType, String cancelReasonDetail) {
-        if (!isPaymentInProgress()) {
-            throw new CustomException(ErrorCode.ORDER_CANNOT_CANCEL);
-        }
+    private void refundLatePayment() {
+        this.paymentDate = LocalDateTime.now();
+        log.warn("취소된 주문의 결제가 완료되어 환불합니다: orderNumber={}, refundAmount={}", orderNumber, totalSalePrice);
 
-        // 모든 OrderItem 취소
-        this.items.forEach(item -> item.cancel(cancelReasonType, cancelReasonDetail));
-
-        this.state = OrderState.CANCELLED;
-        this.cancelDate = LocalDateTime.now();
-
-        log.info("❌ 결제 요청 취소: orderId={}, orderNumber={}, reason={}", getId(), orderNumber, cancelReasonType);
-
-        // Payment 모듈에 결제 전 취소 알림 (REQUESTED → CANCELED)
-        BeforePaymentCancelRequestDto cancelDto = new BeforePaymentCancelRequestDto(this.orderNumber);
-        publishEvent(new MarketOrderBeforePaymentCanceledEvent(cancelDto));
+        publishSettlementEvent(SettlementEventType.PAYMENT_COMPLETED);
+        publishPaymentCancelRequest("취소된 주문의 결제", this.totalSalePrice);
     }
 
     /**
-     * 주문 전체 취소 2. 결제까지 완료 한 경우
+     * 주문 전체 취소. 결제하기 전이면 잡아 둔 재고와 결제 요청을 되돌리고, 결제했으면 환불을 요청한다.
      */
     public void cancel(CancelReasonType cancelReasonType, String cancelReasonDetail) {
         if (!this.state.isCancellable()) {
@@ -247,7 +242,7 @@ public class Order extends BaseIdAndTime {
         log.info("🚫 주문 전체 취소: orderId={}, orderNumber={}, previousState={}, reason={}",
                 getId(), orderNumber, previousState, cancelReasonType);
 
-        // 결제 완료된 주문만 환불 필요 (PENDING_PAYMENT 제외)
+        // 결제한 주문의 재고는 환불이 끝났을 때 푼다 (completeRefund)
         if (isPaid()) {
             log.info("💸 환불 필요: orderId={}, refundAmount={}", getId(), totalSalePrice);
 
@@ -255,6 +250,15 @@ public class Order extends BaseIdAndTime {
                     String.format("주문 전체 취소 (사유: %s)", formatCancelReason(cancelReasonType, cancelReasonDetail)),
                     this.totalSalePrice
             );
+            return;
+        }
+
+        // 재고가 부족하다는 답을 받았어도, 먼저 보낸 요청이 늦게 처리되어 예약될 수 있다. 예약 여부를 따지지 않고 항상 해제를 요청한다
+        publishStockEvent(StockEventType.RELEASE, this.items);
+
+        if (previousState == OrderState.PENDING_PAYMENT) {
+            // Payment 모듈에 결제 전 취소 알림 (REQUESTED → CANCELED)
+            publishEvent(new MarketOrderBeforePaymentCanceledEvent(new BeforePaymentCancelRequestDto(this.orderNumber)));
         }
     }
 
@@ -264,6 +268,15 @@ public class Order extends BaseIdAndTime {
     public void cancelItems(List<Long> orderItemIds, CancelReasonType cancelReasonType, String cancelReasonDetail) {
         List<OrderItem> orderItems = findOrderItemsByIds(orderItemIds);
         validateCancellableItems(orderItems);
+
+        if (this.state.isBeforePayment()) {
+            // 결제할 금액을 이미 payment에 보냈으므로 일부만 뺄 수 없다
+            if (!orderItems.containsAll(this.items)) {
+                throw new CustomException(ErrorCode.ORDER_PARTIAL_CANCEL_NOT_ALLOWED);
+            }
+            cancel(cancelReasonType, cancelReasonDetail);
+            return;
+        }
 
         Long refundAmount = calculateRefundAmount(orderItems);
 
@@ -550,12 +563,6 @@ public class Order extends BaseIdAndTime {
         return stateCounts.getOrDefault(state, 0L);
     }
 
-    public boolean isPaymentInProgress() {
-        return requestPaymentDate != null &&
-                paymentDate == null &&
-                cancelDate == null;
-    }
-
     public boolean isPaid() {
         return this.paymentDate != null;
     }
@@ -573,15 +580,24 @@ public class Order extends BaseIdAndTime {
                 orderNumber, eventType, settlementItems.size());
     }
 
-    private void publishStockEvent(StockEventType eventType, List<OrderItem> targetItems) {
+    /** 이 주문이 재고에서 잡을 상품과 수량 */
+    public List<StockOrderItemDto> getStockItems() {
+        return toStockItems(this.items);
+    }
+
+    private List<StockOrderItemDto> toStockItems(List<OrderItem> targetItems) {
         Map<Long, Integer> quantityByProductId = new LinkedHashMap<>();
         for (OrderItem item : targetItems) {
             quantityByProductId.merge(item.getProductId(), item.getQuantity(), Integer::sum);
         }
 
-        List<StockOrderItemDto> stockItems = quantityByProductId.entrySet().stream()
+        return quantityByProductId.entrySet().stream()
                 .map(entry -> new StockOrderItemDto(entry.getKey(), entry.getValue()))
                 .toList();
+    }
+
+    private void publishStockEvent(StockEventType eventType, List<OrderItem> targetItems) {
+        List<StockOrderItemDto> stockItems = toStockItems(targetItems);
 
         if (stockItems.isEmpty()) {
             return;
@@ -607,7 +623,7 @@ public class Order extends BaseIdAndTime {
     }
 
     public void applyCoupon(Long couponId, Long discountAmount) {
-        if (this.state != OrderState.PENDING_PAYMENT || this.couponId != null
+        if (this.state != OrderState.PENDING_STOCK || this.couponId != null
                 || couponId == null || discountAmount == null || discountAmount <= 0
                 || discountAmount > this.totalSalePrice) {
             throw new CustomException(ErrorCode.COUPON_NOT_APPLICABLE);

@@ -88,6 +88,11 @@ public class MarketFacade {
     }
 
     @Transactional
+    public void failOrderPayment(String orderNumber) {
+        marketCancelOrderPaymentUseCase.cancelBySystem(orderNumber, CancelReasonType.PAYMENT_FAILED);
+    }
+
+    @Transactional
     public void cancelOrder(Long memberId, Long orderId, CancelReasonType cancelReasonType, String cancelReasonDetail) {
         marketCancelOrderPaymentUseCase.cancelOrder(memberId, orderId, cancelReasonType, cancelReasonDetail);
     }

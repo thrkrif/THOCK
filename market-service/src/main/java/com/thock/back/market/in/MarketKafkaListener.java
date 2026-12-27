@@ -9,6 +9,7 @@ import com.thock.back.market.monitoring.MarketKafkaInboundMetrics;
 import com.thock.back.shared.member.event.MemberJoinedEvent;
 import com.thock.back.shared.member.event.MemberModifiedEvent;
 import com.thock.back.shared.payment.event.PaymentCompletedEvent;
+import com.thock.back.shared.payment.event.PaymentFailedEvent;
 import com.thock.back.shared.payment.event.PaymentRefundCompletedEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -82,6 +83,26 @@ public class MarketKafkaListener {
             inboundMetrics.recordProcessed(KafkaTopics.PAYMENT_COMPLETED);
         } catch (Exception e) {
             inboundMetrics.recordFailed(KafkaTopics.PAYMENT_COMPLETED);
+            throw e;
+        }
+    }
+
+    // 예치금 결제가 실패하면 다시 시도할 결제가 없으므로 주문을 바로 취소한다
+    @KafkaListener(topics = KafkaTopics.PAYMENT_FAILED, groupId = "market-service")
+    @Transactional
+    public void handle(PaymentFailedEvent event){
+        inboundMetrics.recordReceived(KafkaTopics.PAYMENT_FAILED);
+        if (!shouldProcess(KafkaTopics.PAYMENT_FAILED, keyResolver.paymentFailed(event))) {
+            inboundMetrics.recordDuplicate(KafkaTopics.PAYMENT_FAILED);
+            return;
+        }
+        try {
+            String orderNumber = event.payment().orderId();
+            log.info("Received PaymentFailedEvent via Kafka: orderNumber={}", orderNumber);
+            marketFacade.failOrderPayment(orderNumber);
+            inboundMetrics.recordProcessed(KafkaTopics.PAYMENT_FAILED);
+        } catch (Exception e) {
+            inboundMetrics.recordFailed(KafkaTopics.PAYMENT_FAILED);
             throw e;
         }
     }

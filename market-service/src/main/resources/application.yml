@@ -61,7 +61,8 @@ app:
 
 market:
   order:
-    payment-timeout-minutes: 30
+    stock-timeout-minutes: 1
+    payment-timeout-minutes: 15           # 결제를 기다리는 동안 재고를 잡고 있으므로 짧게 둔다
     timeout-check-interval-ms: 60000
     auto-confirm-days: 7
     auto-confirm-cron: "0 0 3 * * *"

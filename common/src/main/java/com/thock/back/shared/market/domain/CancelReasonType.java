@@ -11,6 +11,9 @@ public enum CancelReasonType {
     // 시스템에서 취소하는 경우
     PAYMENT_TIMEOUT("결제 시간 초과"),
     PAYMENT_CANCELLED_BY_USER("사용자 결제 취소"),
+    OUT_OF_STOCK("재고 부족"),
+    STOCK_CHECK_FAILED("재고 확인 실패"),
+    PAYMENT_FAILED("결제 실패"),
 
     // 사용자가 취소하는 경우
     CHANGE_OF_MIND("단순 변심"),
@@ -32,7 +35,8 @@ public enum CancelReasonType {
      * 시스템에 의한 취소인지 확인
      */
     public boolean isSystemCancellation() {
-        return this == PAYMENT_TIMEOUT || this == PAYMENT_CANCELLED_BY_USER;
+        return this == PAYMENT_TIMEOUT || this == PAYMENT_CANCELLED_BY_USER
+                || this == OUT_OF_STOCK || this == STOCK_CHECK_FAILED || this == PAYMENT_FAILED;
     }
 
 }

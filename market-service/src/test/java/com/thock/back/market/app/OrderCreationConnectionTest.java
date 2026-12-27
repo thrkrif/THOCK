@@ -13,6 +13,7 @@ import com.thock.back.market.domain.OrderState;
 import com.thock.back.market.in.dto.req.OrderCreateRequest;
 import com.thock.back.market.in.dto.res.OrderCreateResponse;
 import com.thock.back.market.out.api.dto.ProductInfo;
+import com.thock.back.market.out.api.dto.StockReservationResult;
 import com.thock.back.market.out.api.dto.WalletInfo;
 import com.thock.back.market.out.repository.OrderRepository;
 import com.thock.back.shared.member.domain.MemberRole;
@@ -50,7 +51,7 @@ import static org.mockito.Mockito.mock;
 @DataJpaTest(properties = "spring.datasource.url=jdbc:h2:mem:order_creation_connection;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1")
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @ActiveProfiles("test")
-@Import({MarketCreateOrderUseCase.class, OrderCreationTransaction.class})
+@Import({MarketCreateOrderUseCase.class, OrderCreationTransaction.class, MarketCancelOrderPaymentUseCase.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED) // 실제 요청처럼 바깥 트랜잭션 없이 실행한다
 @DirtiesContext
 class OrderCreationConnectionTest {
@@ -109,6 +110,10 @@ class OrderCreationConnectionTest {
             assertNoConnectionHeld();
             return new WalletInfo(30_000L);
         });
+        given(marketSupport.reserveStock(any())).willAnswer(call -> {
+            assertNoConnectionHeld();
+            return new StockReservationResult(true, List.of());
+        });
     }
 
     @Test
@@ -116,7 +121,7 @@ class OrderCreationConnectionTest {
     void createOrder_doesNotHoldConnectionDuringExternalApiCalls() {
         OrderCreateResponse response = useCase.createOrder(MEMBER_ID, request(), "key-1");
 
-        assertThat(apiCalls).isEqualTo(2);
+        assertThat(apiCalls).isEqualTo(3);
         assertThat(response.totalSalePrice()).isEqualTo(80_000L);
         assertThat(response.pgAmount()).isEqualTo(50_000L);
         assertThat(orderRepository.count()).isEqualTo(1);
