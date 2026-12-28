@@ -122,17 +122,19 @@ public class Product extends BaseIdAndTime {
         this.detail = detail;
     }
 
+    /** 지금 주문할 수 있는 재고 (총 재고 - 이미 예약된 재고) */
+    public int getAvailableStock() {
+        return Math.max(this.stock - this.reservedStock, 0);
+    }
+
     // 재고 관리 메서드
     public void reserve(Integer quantity) {
 
         // 수량 유효성 검사
         validateQuantity(quantity);
 
-        // 사용 가능한 재고 계산 (총 재고 - 이미 예약된 재고)
-        int available = this.stock - this.reservedStock;
-
         // 사용 가능한 재고가 요청된 수량보다 적으면 예외 발생
-        if (available < quantity) {
+        if (getAvailableStock() < quantity) {
             throw new CustomException(ErrorCode.PRODUCT_STOCK_NOT_ENOUGH);
         }
 
