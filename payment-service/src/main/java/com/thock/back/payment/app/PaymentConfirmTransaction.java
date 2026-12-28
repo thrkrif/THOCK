@@ -42,7 +42,7 @@ public class PaymentConfirmTransaction {
         switch (payment.getStatus()) {
             case REQUESTED -> { }
             case PG_PENDING -> throw new CustomException(ErrorCode.PAYMENT_CONFIRM_PENDING);
-            case COMPLETED, PARTIALLY_CANCELED, CANCELED_PENDING -> { return false; }
+            case COMPLETED, PARTIALLY_CANCELED -> { return false; }
             case CANCELED, FAILED -> throw new CustomException(ErrorCode.PAYMENT_CANCELED);
         }
         if (!payment.getPgAmount().equals(amount)) {

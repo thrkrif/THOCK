@@ -16,20 +16,24 @@ import java.net.UnknownHostException;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.BiPredicate;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 
 /**
- * 토스페이먼츠 결제 승인과 조회.
- * 응답을 받지 못해도 예외를 던지지 않고 UNKNOWN을 돌려준다. 돈이 나갔는지 모르는 상황을 호출하는 쪽이 반드시 다루게 하기 위해서다.
+ * 토스페이먼츠 결제 승인, 조회, 취소.
+ * 응답을 받지 못해도 예외를 던지지 않고 UNKNOWN을 돌려준다. 돈이 움직였는지 모르는 상황을 호출하는 쪽이 반드시 다루게 하기 위해서다.
  */
 @Component
 public class TossPaymentClient {
 
     private static final int CONNECT_TIMEOUT_MILLIS = 3_000;
+    private static final String IDEMPOTENCY_KEY = "Idempotency-Key";
+    // 같은 멱등키로 먼저 보낸 요청을 토스가 아직 처리하고 있다
+    private static final String STILL_PROCESSING = "IDEMPOTENT_REQUEST_PROCESSING";
 
     // 4xx지만 거절이 아닌 코드. 이미 승인됐거나 처리 중이라는 뜻이므로 결과를 조회해야 한다
     private static final Set<String> NOT_REJECTIONS = Set.of(
-            "ALREADY_PROCESSED_PAYMENT", "ALREADY_PROCESSING_REQUEST", "IDEMPOTENT_REQUEST_PROCESSING");
+            "ALREADY_PROCESSED_PAYMENT", "ALREADY_PROCESSING_REQUEST", STILL_PROCESSING);
 
     private final WebClient webClient;
 
@@ -53,10 +57,12 @@ public class TossPaymentClient {
         WebClient.RequestHeadersSpec<?> request = webClient.post()
                 .uri("/v1/payments/confirm")
                 // 토스는 같은 키로 온 요청에 첫 응답을 그대로 돌려준다. 결제 키는 결제창을 열 때마다 새로 발급된다
-                .header("Idempotency-Key", paymentKey)
+                .header(IDEMPOTENCY_KEY, paymentKey)
                 .bodyValue(Map.of("paymentKey", paymentKey, "orderId", pgOrderNumber, "amount", amount));
         try {
-            return send(request, (status, code) -> status.is4xxClientError() && !NOT_REJECTIONS.contains(code));
+            return send(request, TossPayment::toResult, (status, error) -> PgPaymentResult.withoutPayment(
+                    status.is4xxClientError() && !NOT_REJECTIONS.contains(error.code()) ? Status.NOT_APPROVED : Status.UNKNOWN,
+                    reason(error)));
         } catch (RuntimeException e) {
             // 연결하지 못했다면 승인 요청이 전달되지 않았다
             boolean neverSent = e.getCause() instanceof ConnectException || e.getCause() instanceof UnknownHostException;
@@ -64,28 +70,46 @@ public class TossPaymentClient {
         }
     }
 
-    /** 승인을 요청했던 결제가 지금 어떤 상태인지 조회한다. */
+    /** 결제가 지금 어떤 상태이고 얼마가 남아 있는지 조회한다. */
     public PgPaymentResult find(String paymentKey) {
         try {
-            return send(webClient.get().uri("/v1/payments/{paymentKey}", paymentKey),
-                    (status, code) -> "NOT_FOUND_PAYMENT".equals(code));
+            return send(webClient.get().uri("/v1/payments/{paymentKey}", paymentKey), TossPayment::toResult,
+                    (status, error) -> PgPaymentResult.withoutPayment(
+                            "NOT_FOUND_PAYMENT".equals(error.code()) ? Status.NOT_APPROVED : Status.UNKNOWN, reason(error)));
         } catch (RuntimeException e) {
             return PgPaymentResult.withoutPayment(Status.UNKNOWN, e.toString());
         }
     }
 
-    /** @param notApproved 오류 응답 중 "승인되지 않았다"고 확신할 수 있는 것 */
-    private PgPaymentResult send(WebClient.RequestHeadersSpec<?> request, BiPredicate<HttpStatusCode, String> notApproved) {
+    /** 결제 금액의 전부나 일부를 취소한다. 응답을 받지 못했으면 같은 멱등키로 다시 요청해야 두 번 취소되지 않는다. */
+    public PgCancelResult cancel(String paymentKey, Long amount, String reason, String idempotencyKey) {
+        WebClient.RequestHeadersSpec<?> request = webClient.post()
+                .uri("/v1/payments/{paymentKey}/cancel", paymentKey)
+                .header(IDEMPOTENCY_KEY, idempotencyKey)
+                .bodyValue(Map.of("cancelReason", reason, "cancelAmount", amount));
+        try {
+            return send(request, payment -> new PgCancelResult(PgCancelResult.Status.CANCELED, payment.status()),
+                    (status, error) -> new PgCancelResult(STILL_PROCESSING.equals(error.code())
+                            ? PgCancelResult.Status.UNKNOWN : PgCancelResult.Status.FAILED, reason(error)));
+        } catch (RuntimeException e) {
+            return new PgCancelResult(PgCancelResult.Status.UNKNOWN, e.toString());
+        }
+    }
+
+    private <T> T send(WebClient.RequestHeadersSpec<?> request, Function<TossPayment, T> onPayment,
+                       BiFunction<HttpStatusCode, TossErrorResponseDto, T> onError) {
         return request.exchangeToMono(response -> response.statusCode().is2xxSuccessful()
-                        ? response.bodyToMono(TossPayment.class).map(TossPayment::toResult)
-                        : response.bodyToMono(TossErrorResponseDto.class).map(error -> PgPaymentResult.withoutPayment(
-                                notApproved.test(response.statusCode(), error.code()) ? Status.NOT_APPROVED : Status.UNKNOWN,
-                                error.code() + ": " + error.message())))
-                .switchIfEmpty(Mono.fromSupplier(() -> PgPaymentResult.withoutPayment(Status.UNKNOWN, "응답 본문이 없음")))
+                        ? response.bodyToMono(TossPayment.class).map(onPayment)
+                        : response.bodyToMono(TossErrorResponseDto.class).map(error -> onError.apply(response.statusCode(), error)))
+                .switchIfEmpty(Mono.error(() -> new IllegalStateException("응답 본문이 없음")))
                 .block();
     }
 
-    private record TossPayment(String status, String orderId, Long totalAmount) {
+    private static String reason(TossErrorResponseDto error) {
+        return error.code() + ": " + error.message();
+    }
+
+    private record TossPayment(String status, String orderId, Long totalAmount, Long balanceAmount) {
 
         PgPaymentResult toResult() {
             return new PgPaymentResult(switch (status) {
@@ -93,7 +117,7 @@ public class TossPaymentClient {
                 case "ABORTED", "EXPIRED", "CANCELED" -> Status.NOT_APPROVED;
                 case "READY", "IN_PROGRESS" -> Status.NOT_YET;
                 default -> Status.UNKNOWN; // 입금 대기, 부분 취소. 카드 결제 승인에서는 나오지 않는다
-            }, orderId, totalAmount, status);
+            }, orderId, totalAmount, balanceAmount, status);
         }
     }
 }

@@ -2,9 +2,10 @@
 
 사용법
   ./gradlew :market-service:bootJar :product-service:bootJar :payment-service:bootJar
-  python3 docs/order-saga/scripts/scenarios.py <결과 이름> <jar를 빌드한 저장소 경로> faults kafka approvals orders
+  python3 docs/order-saga/scripts/scenarios.py <결과 이름> <jar를 빌드한 저장소 경로> faults refunds kafka approvals orders
 
   faults     장애 시나리오 5개를 함께 실행하고, 끝나면 모든 이벤트를 한 번 더 전달한다
+  refunds    환불 시나리오 3개를 함께 실행하고, 끝나면 모든 이벤트를 한 번 더 전달한다
   kafka      Kafka를 1분, 5분 멈췄다가 다시 켠다
   approvals  결제를 동시에 승인하는 동안 승인, 지갑 조회, 주문 생성의 응답을 잰다
   orders     주문 생성의 응답 시간을 잰다
@@ -46,29 +47,46 @@ market.order.stock.changed.dlq""".split()
 # ---------------------------------------------------------------- 가짜 PG
 
 class FakePg(BaseHTTPRequestHandler):
-    """토스 대역. 결제 키의 앞부분으로 동작을 정한다. slow는 3초(평소 0.3초) 뒤 승인하고, lost는 승인한 뒤 응답 없이 연결을 끊는다."""
+    """토스 대역. 결제 키의 앞부분으로 동작을 정한다.
+    slow는 3초(평소 0.3초) 뒤 승인하고, lost는 승인한 뒤, lost-cancel은 처음 취소한 뒤 응답 없이 연결을 끊는다."""
     protocol_version = "HTTP/1.1"
     ledger = {}  # 주문 번호: [승인 금액, 취소 금액]
 
     def do_GET(self):
         """결제 조회. 승인한 적이 없는 결제는 토스처럼 404로 답한다."""
-        number = unquote(self.path.rsplit("/", 1)[1]).split("/")[1]
+        _, number = self.payment_key(-1)
         if number not in self.ledger:
             return self.reply({"code": "NOT_FOUND_PAYMENT", "message": "존재하지 않는 결제 정보 입니다."}, 404)
-        return self.reply({"status": "DONE", "orderId": number, "totalAmount": self.ledger[number][0]})
+        return self.reply(self.payment(number))
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        if not self.path.endswith("/confirm"):
-            number = body["paymentKey"].split("/")[1]
-            self.ledger[number][1] += body["cancelAmount"]
-            return self.reply({"status": "CANCELED", "cancels": [{"cancelAmount": body["cancelAmount"]}]})
-        time.sleep(3 if body["paymentKey"].startswith("slow") else 0.3)
-        self.ledger[body["orderId"]] = [body["amount"], 0]
-        if body["paymentKey"].startswith("lost"):
-            self.close_connection = True
-            return None
-        return self.reply({"status": "DONE", "orderId": body["orderId"], "totalAmount": body["amount"]})
+        if self.path.endswith("/cancel"):
+            return self.cancel(*self.payment_key(-2), body["cancelAmount"])
+        kind, number = body["paymentKey"].split("/")
+        time.sleep(3 if kind == "slow" else 0.3)
+        self.ledger[number] = [body["amount"], 0]
+        return self.disconnect() if kind == "lost" else self.reply(self.payment(number))
+
+    def cancel(self, kind, number, amount):
+        approved, canceled = self.ledger[number]
+        if canceled + amount > approved:
+            return self.reply({"code": "NOT_CANCELABLE_AMOUNT", "message": "취소 할 수 없는 금액 입니다."}, 403)
+        self.ledger[number][1] += amount
+        if kind == "lost-cancel" and not canceled:
+            return self.disconnect()
+        return self.reply({**self.payment(number), "cancels": [{"cancelAmount": amount}]})
+
+    def payment_key(self, index):
+        return unquote(self.path.split("/")[index]).split("/")
+
+    def payment(self, number):
+        approved, canceled = self.ledger[number]
+        return {"status": "DONE" if not canceled else "CANCELED" if canceled == approved else "PARTIAL_CANCELED",
+                "orderId": number, "totalAmount": approved, "balanceAmount": approved - canceled}
+
+    def disconnect(self):
+        self.close_connection = True
 
     def reply(self, body, status=200):
         data = json.dumps(body).encode()
@@ -174,7 +192,7 @@ def call(method, url, body=None, member=None):
         return error.code, json.loads(error.read() or b"null")
 
 
-def seed(first, count=COUNT, stock=1_000_000, products=1):
+def seed(first, count=COUNT, stock=1_000_000, products=1, balance=0):
     """회원, 장바구니, 장바구니 상품, 지갑의 ID를 모두 first부터 같은 번호로 넣는다. 상품 ID도 first부터 시작한다."""
     def ids(size):
         return f"WITH RECURSIVE s(n) AS (SELECT {first} UNION ALL SELECT n + 1 FROM s WHERE n < {first + size - 1})"
@@ -182,7 +200,7 @@ def seed(first, count=COUNT, stock=1_000_000, products=1):
     sql(f"""SET SESSION cte_max_recursion_depth = 100000;
         INSERT INTO saga_market.market_members {member};
         INSERT INTO saga_payment.payment_members {member};
-        INSERT INTO saga_payment.payment_wallets (id, holder_id, balance, revenue, version) {ids(count)} SELECT n, n, 0, 0, 0 FROM s;
+        INSERT INTO saga_payment.payment_wallets (id, holder_id, balance, revenue, version) {ids(count)} SELECT n, n, {balance}, 0, 0 FROM s;
         INSERT INTO saga_market.market_carts (id, buyer_id, items_count) {ids(count)} SELECT n, n, 1 FROM s;
         INSERT INTO saga_market.market_cart_items (id, cart_id, product_id, quantity)
             {ids(count)} SELECT n, n, {first} + (n - {first}) % {products}, 1 FROM s;
@@ -190,16 +208,16 @@ def seed(first, count=COUNT, stock=1_000_000, products=1):
             {ids(products)} SELECT n, '키보드', 'KEYBOARD', {PRICE}, {PRICE}, {stock}, 0, 1, 'ON_SALE' FROM s""")
 
 
-def create_order(member, coupon=None):
+def create_order(member, coupon=None, cart_items=None):
     return call("POST", f"{MARKET}/api/v1/orders", {
-        "cartItemIds": [member], "zipCode": "06234", "baseAddress": "서울시 강남구", "detailAddress": "101호",
+        "cartItemIds": cart_items or [member], "zipCode": "06234", "baseAddress": "서울시 강남구", "detailAddress": "101호",
         **({"couponId": coupon} if coupon else {})}, member)
 
 
-def place(first, count=COUNT, coupon=None):
+def place(first, count=COUNT, coupon=None, cart_items=lambda member: [member]):
     """회원마다 주문을 하나씩 동시에 만들고, payment에 결제 건이 생길 때까지 기다린다."""
     def create(member):
-        status, order = create_order(member, coupon)
+        status, order = create_order(member, coupon, cart_items(member))
         return Order(member, order["orderId"], order["orderNumber"], order["pgAmount"]) if status == 201 else status
 
     results = each(create, range(first, first + count))
@@ -223,18 +241,18 @@ def expire(first):
         WHERE buyer_id BETWEEN {first} AND {first + COUNT - 1}""")
 
 
-def violations(first):
+def violations(first, balance=0):
     ledger = ",".join(f"('{number}', {approved}, {canceled})" for number, (approved, canceled) in list(FakePg.ledger.items()))
     save = f"REPLACE INTO saga_pg.ledger VALUES {ledger};" if ledger else ""
-    rows = sql(f"{save} SET @from = {first}, @to = {first + COUNT - 1}; {(HERE / 'invariants.sql').read_text()}")
+    rows = sql(f"{save} SET @from = {first}, @to = {first + COUNT - 1}, @balance = {balance}; {(HERE / 'invariants.sql').read_text()}")
     return {name: int(count) for name, count in rows if int(count)}
 
 
-def observe(first):
+def observe(first, balance=0):
     """위반이 모두 사라질 때까지 지켜본다. OBSERVE초 안에 사라지지 않으면 남은 위반을 기록한다."""
     started = time.monotonic()
     while True:
-        left, elapsed = violations(first), time.monotonic() - started
+        left, elapsed = violations(first, balance), time.monotonic() - started
         if not left or elapsed > OBSERVE:
             return {"위반": left, "회복까지(초)": None if left else round(elapsed, 1)}
         time.sleep(1)
@@ -253,7 +271,8 @@ def settle():
                      "market-service", "payment-service", "product-service")
         subscribed = re.findall(r"STATE\s+(\w+)", groups) == ["Stable"] * 3
         return subscribed and not unsent() and set(re.findall(r"TOTAL-LAG\s+(\d+)", groups)) == {"0"}
-    wait(lambda: idle() and not time.sleep(2) and idle(), 120)
+    # 처리하지 못하는 이벤트는 하나에 5초씩 다시 시도한 뒤 버려진다
+    wait(lambda: idle() and not time.sleep(2) and idle(), 300)
 
 
 # ---------------------------------------------------------------- 장애 시나리오
@@ -304,14 +323,55 @@ def late_approval(first):
 def refund(first):
     """결제가 끝난 주문을 전액 취소한다."""
     seed(first)
-    orders, result = place(first)
-    result |= pay(orders)
-    # 처리하지 못하는 이벤트가 같은 토픽에 있으면 그만큼 늦어진다
-    wait(lambda: not violations(first), 120)
-    result["취소 응답"] = Counter(str(call("POST", f"{MARKET}/api/v1/orders/{order.id}/cancel",
-                                       {"cancelReasonType": "CHANGE_OF_MIND"}, order.member)[0]) for order in orders)
-    wait(lambda: sum(FakePg.ledger[order.number][1] for order in orders) >= COUNT * PRICE, 120)
-    return {**result, **observe(first)}
+    return refund_paid(first, *place(first))
+
+
+def refund_mixed(first):
+    """예치금 3,000원과 카드 7,000원으로 결제한 주문을 전액 취소한다."""
+    seed(first, balance=3_000)
+    return refund_paid(first, *place(first), balance=3_000)
+
+
+def refund_lost_response(first):
+    """상품 두 개 중 하나를 취소한다. PG가 취소했지만 응답이 오지 않는다."""
+    return refund_paid(first, *place_two_items(first), kind="lost-cancel", items=1)
+
+
+def refund_one_by_one(first):
+    """가격이 같은 상품 두 개를 하나씩 취소한다."""
+    return refund_paid(first, *place_two_items(first), items=2)
+
+
+def place_two_items(first):
+    seed(first, products=2)
+    sql(f"""INSERT INTO saga_market.market_cart_items (id, cart_id, product_id, quantity)
+        SELECT id + 500, cart_id, {2 * first + 1} - product_id, 1 FROM saga_market.market_cart_items
+        WHERE id BETWEEN {first} AND {first + COUNT - 1}""")
+    return place(first, cart_items=lambda member: [member, member + 500])
+
+
+def refund_paid(first, orders, result, kind="ok", items=None, balance=0):
+    """주문을 결제하고 취소한다. items가 있으면 전액 취소하지 않고, 주문마다 상품을 그 수만큼 하나씩 취소한다."""
+    def cancel(order):
+        url, reason = f"{MARKET}/api/v1/orders/{order.id}", {"cancelReasonType": "CHANGE_OF_MIND"}
+        if items is None:
+            return [call("POST", f"{url}/cancel", reason, order.member)[0]]
+        rows = sql(f"SELECT id FROM saga_market.market_order_items WHERE order_id = {order.id} ORDER BY id LIMIT {items}")
+        return [call("POST", f"{url}/items/cancel", {"orderItemIds": [int(item)], **reason}, order.member)[0] for item, in rows]
+
+    def wallets():
+        return int(sql(f"SELECT SUM(balance) FROM saga_payment.payment_wallets WHERE holder_id BETWEEN {first} AND {first + COUNT - 1}")[0][0])
+
+    result |= pay(orders, kind)
+    # 결제 완료 이벤트가 처리될 때까지 기다린다. 처리하지 못하는 이벤트가 같은 토픽에 있으면 그만큼 늦어진다
+    wait(lambda: sql(f"""SELECT COUNT(*) FROM saga_market.market_orders WHERE state = 'PENDING_PAYMENT'
+        AND buyer_id BETWEEN {first} AND {first + COUNT - 1}""") == [["0"]], 120)
+    before = wallets()
+    result["취소 응답"] = Counter(str(status) for statuses in each(cancel, orders) for status in statuses)
+    result |= observe(first, balance)
+    result["주문마다 돌려받은 돈"] = {"카드": sum(FakePg.ledger[order.number][1] for order in orders) / COUNT,
+                             "예치금": (wallets() - before) / COUNT}
+    return result
 
 
 def redeliver():
@@ -332,10 +392,19 @@ def redeliver():
     return {"다시 보낸 이벤트": count, "달라진 값": len(before - state())}
 
 
-def faults():
-    scenarios = [stock_race, unpaid, lost_response, late_approval, refund]
+def together(*scenarios):
     results = each(lambda item: item[1](1000 * (item[0] + 1) + 1), list(enumerate(scenarios)))
-    report = {scenario.__name__: result for scenario, result in zip(scenarios, results)}
+    return {scenario.__name__: result for scenario, result in zip(scenarios, results)}
+
+
+def refunds():
+    report = together(refund_mixed, refund_lost_response, refund_one_by_one)
+    report["redeliver"] = redeliver()
+    return report
+
+
+def faults():
+    report = together(stock_race, unpaid, lost_response, late_approval, refund)
     dlq = run("docker", "exec", "thock-saga-kafka", "rpk", "topic", "describe", "market.order.stock.changed.dlq", "-p")
     report["DLQ에 남은 이벤트"] = int(dlq.split("\n")[1].split()[-1])
     report["redeliver"] = redeliver()
@@ -452,8 +521,8 @@ if __name__ == "__main__":
         services = []
         try:
             # 장애 시나리오는 정합성만 보려고 커넥션 풀을 넉넉히 준다. 풀 고갈은 approvals에서 기본값(10개)으로 따로 잰다
-            start_all(services, repo, logs, *(["--spring.datasource.hikari.maximum-pool-size=50"] if group == "faults" else []))
-            report = {"faults": faults, "kafka": kafka, "approvals": approvals, "orders": orders}[group]()
+            start_all(services, repo, logs, *(["--spring.datasource.hikari.maximum-pool-size=50"] if group in ("faults", "refunds") else []))
+            report = {"faults": faults, "refunds": refunds, "kafka": kafka, "approvals": approvals, "orders": orders}[group]()
         finally:
             for service in services:
                 service.terminate()

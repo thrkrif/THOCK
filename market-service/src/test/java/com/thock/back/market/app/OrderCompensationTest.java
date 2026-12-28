@@ -13,6 +13,7 @@ import com.thock.back.market.domain.MarketMember;
 import com.thock.back.market.domain.MarketPolicy;
 import com.thock.back.market.domain.Order;
 import com.thock.back.market.domain.OrderItem;
+import com.thock.back.market.domain.OrderState;
 import com.thock.back.market.domain.ShippingAddress;
 import com.thock.back.shared.market.domain.CancelReasonType;
 import com.thock.back.shared.market.event.MarketOrderPaymentRequestCanceledEvent;
@@ -59,7 +60,6 @@ import static org.mockito.Mockito.mock;
 class OrderCompensationTest {
 
     private static final String ORDER_FLOW = "주문 Saga 4단계(주문 흐름 전환)에서 고치면서 켠다";
-    private static final String REFUND = "주문 Saga 1단계(환불)에서 고치면서 켠다";
     private static final AtomicLong MEMBER_ID = new AtomicLong();
 
     @Autowired
@@ -105,7 +105,6 @@ class OrderCompensationTest {
     }
 
     @Test
-    @Disabled(REFUND)
     @DisplayName("[8] 가격이 같은 상품을 같은 사유로 따로 취소해도 서로 구분되는 환불 요청이 발행된다")
     void partialCancelsOfSamePrice_areDistinguishable() {
         Order order = givenOrder(true, 10_000L, 10_000L, 10_000L);
@@ -116,6 +115,46 @@ class OrderCompensationTest {
 
         // payment는 값이 같은 환불 요청을 중복으로 보고 버린다
         assertThat(refundRequests).hasSize(2).doesNotHaveDuplicates();
+    }
+
+    @Test
+    @DisplayName("쿠폰을 쓴 주문은 나눠서 모두 취소해도 낸 돈까지만 환불을 요청한다")
+    void partialCancelsOfCouponOrder_requestOnlyPaidAmount() {
+        Order order = givenPaidOrderWithCoupon(1_000L, 10_000L, 10_000L);
+        List<Long> itemIds = order.getItems().stream().map(OrderItem::getId).toList();
+
+        cancelItem(order, itemIds.get(0));
+        cancelItem(order, itemIds.get(1));
+
+        assertThat(refundRequests).extracting(PaymentCancelRequestDto::amount).containsExactly(10_000L, 9_000L);
+    }
+
+    @Test
+    @DisplayName("낸 돈을 이미 모두 돌려줬으면 환불을 더 요청하지 않고, 앞선 환불이 끝날 때 함께 환불 완료로 바꾼다")
+    void cancelAfterFullyRefunded_doesNotRequestAgain() {
+        Order order = givenPaidOrderWithCoupon(1_000L, 10_000L, 500L);
+        List<Long> itemIds = order.getItems().stream().map(OrderItem::getId).toList();
+
+        cancelItem(order, itemIds.get(0));
+        cancelItem(order, itemIds.get(1));
+        assertThat(refundRequests).extracting(PaymentCancelRequestDto::amount).containsExactly(9_500L);
+
+        OrderState state = tx.execute(status -> {
+            Order canceled = em.find(Order.class, order.getId());
+            canceled.completeRefund();
+            return canceled.getState();
+        });
+        assertThat(state).isEqualTo(OrderState.REFUNDED);
+    }
+
+    @Test
+    @DisplayName("전액 할인받아 낸 돈이 없는 주문을 취소해도, 완료 이벤트를 받을 수 있도록 환불을 요청한다")
+    void cancelOfFreeOrder_requestsZeroRefund() {
+        Order order = givenPaidOrderWithCoupon(10_000L, 10_000L);
+
+        cancelItem(order, order.getItems().get(0).getId());
+
+        assertThat(refundRequests).extracting(PaymentCancelRequestDto::amount).containsExactly(0L);
     }
 
     @Test
@@ -150,6 +189,16 @@ class OrderCompensationTest {
             if (paid) {
                 order.completePayment();
             }
+            return order;
+        });
+    }
+
+    private Order givenPaidOrderWithCoupon(Long discount, Long... prices) {
+        Long orderId = givenOrder(false, prices).getId();
+        return tx.execute(status -> {
+            Order order = em.find(Order.class, orderId);
+            order.applyCoupon(1L, discount);
+            order.completePayment();
             return order;
         });
     }

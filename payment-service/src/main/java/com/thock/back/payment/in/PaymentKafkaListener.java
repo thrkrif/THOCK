@@ -75,7 +75,7 @@ public class PaymentKafkaListener {
             return;
         }
         log.info("Received MarketOrderPaymentRequestCanceledEvent via Kafka : orderId={}", event.dto().orderId());
-        paymentFacade.canceledPayment(event.dto());
+        paymentFacade.requestRefund(event.dto());
     }
 
     @KafkaListener(topics = KafkaTopics.SETTLEMENT_COMPLETED, groupId = "payment-service")

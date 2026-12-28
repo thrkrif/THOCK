@@ -39,6 +39,6 @@ public class PaymentLog extends BaseIdAndTime {
         this.amount = amount;
         this.pgAmount = pgAmount;
         this.payment = payment;
-        this.RefundedAmount = 0L;
+        this.RefundedAmount = payment.getRefundedAmount();
     }
 }
