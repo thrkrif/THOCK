@@ -5,6 +5,7 @@ import com.thock.back.global.exception.ErrorCode;
 import com.thock.back.market.domain.Order;
 import com.thock.back.market.domain.OrderCancelHistory;
 import com.thock.back.market.domain.OrderItem;
+import com.thock.back.market.domain.OrderState;
 import com.thock.back.market.coupon.app.CouponService;
 import com.thock.back.market.out.repository.OrderCancelHistoryRepository;
 import com.thock.back.shared.market.domain.CancelReasonType;
@@ -30,25 +31,35 @@ public class MarketCancelOrderPaymentUseCase {
         Order order = getOwnedOrder(memberId, orderId);
 
         // 3. 도메인 메서드 호출 (이벤트 발행은 도메인이 처리)
-        if (order.isPaymentInProgress()) {
-            order.cancelRequestPayment(cancelReasonType, cancelReasonDetail);
-        } else {
-            order.cancel(cancelReasonType, cancelReasonDetail);
-        }
+        order.cancel(cancelReasonType, cancelReasonDetail);
 
-        if (order.getState() == com.thock.back.market.domain.OrderState.CANCELLED
-                && order.getCouponId() != null && couponService != null) {
-            couponService.restore(order.getBuyer().getId(), order.getCouponId(), order.getOrderNumber());
-        }
-
-        // 4. 취소 히스토리 저장 (각 아이템별로)
-        List<OrderCancelHistory> histories = buildUserCancelHistories(
+        // 4. 쿠폰 복원과 취소 히스토리 저장 (각 아이템별로)
+        finishCancel(order, buildUserCancelHistories(
                 order,
                 order.getItems(),
                 cancelReasonType,
                 cancelReasonDetail
-        );
-        orderCancelHistoryRepository.saveAll(histories);
+        ));
+    }
+
+    /**
+     * 결제하기 전의 주문을 시스템이 취소한다. 재고 부족, 예약 실패, 결제 실패, 기한 초과가 모두 여기로 온다.
+     * 그 사이 결제됐거나 이미 취소된 주문은 그대로 둔다.
+     */
+    @Transactional
+    public void cancelBySystem(String orderNumber, CancelReasonType cancelReasonType) {
+        Order order = orderRepository.findByOrderNumber(orderNumber)
+                .orElseThrow(() -> new CustomException(ErrorCode.ORDER_NOT_FOUND));
+        if (!order.getState().isBeforePayment()) {
+            log.info("이미 처리된 주문이라 취소하지 않습니다: orderNumber={}, state={}, reason={}",
+                    orderNumber, order.getState(), cancelReasonType);
+            return;
+        }
+
+        order.cancel(cancelReasonType, null);
+        finishCancel(order, order.getItems().stream()
+                .map(item -> OrderCancelHistory.ofSystemCancel(order, item, cancelReasonType))
+                .toList());
     }
 
     // 부분 취소
@@ -70,13 +81,19 @@ public class MarketCancelOrderPaymentUseCase {
         // 4. 도메인 메서드 호출 (도메인에서 상태 변경, 이벤트 발행)
         order.cancelItems(orderItemIds, cancelReasonType, cancelReasonDetail);
 
-        // 5. 취소 히스토리 저장 (취소된 아이템들만)
-        List<OrderCancelHistory> histories = buildUserCancelHistories(
+        // 5. 취소 히스토리 저장 (취소된 아이템들만). 하나씩 모두 취소했으면 쿠폰도 돌려준다
+        finishCancel(order, buildUserCancelHistories(
                 order,
                 itemsToCancel,
                 cancelReasonType,
                 cancelReasonDetail
-        );
+        ));
+    }
+
+    private void finishCancel(Order order, List<OrderCancelHistory> histories) {
+        if (order.getState() == OrderState.CANCELLED) {
+            couponService.restore(order.getBuyer().getId(), order.getCouponId(), order.getOrderNumber());
+        }
         orderCancelHistoryRepository.saveAll(histories);
     }
 

@@ -5,6 +5,7 @@ import com.thock.back.shared.market.event.*;
 import com.thock.back.shared.member.event.MemberJoinedEvent;
 import com.thock.back.shared.member.event.MemberModifiedEvent;
 import com.thock.back.shared.payment.event.PaymentCompletedEvent;
+import com.thock.back.shared.payment.event.PaymentFailedEvent;
 import com.thock.back.shared.payment.event.PaymentRefundCompletedEvent;
 import com.thock.back.shared.product.event.ProductEvent;
 import com.thock.back.shared.settlement.event.SettlementCompletedEvent;
@@ -56,6 +57,8 @@ public class KafkaEventPublisher {
             return KafkaTopics.MARKET_ORDER_STOCK_CHANGED;
         } else if (event instanceof PaymentCompletedEvent) {
             return KafkaTopics.PAYMENT_COMPLETED;
+        } else if (event instanceof PaymentFailedEvent) {
+            return KafkaTopics.PAYMENT_FAILED;
         }
 
         return null;

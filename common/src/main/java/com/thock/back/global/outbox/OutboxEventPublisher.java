@@ -15,6 +15,7 @@ import com.thock.back.shared.market.event.MarketOrderStockChangedEvent;
 import com.thock.back.shared.member.event.MemberJoinedEvent;
 import com.thock.back.shared.member.event.MemberModifiedEvent;
 import com.thock.back.shared.payment.event.PaymentCompletedEvent;
+import com.thock.back.shared.payment.event.PaymentFailedEvent;
 import com.thock.back.shared.payment.event.PaymentRefundCompletedEvent;
 import com.thock.back.shared.settlement.event.SettlementCompletedEvent;
 import lombok.RequiredArgsConstructor;
@@ -78,6 +79,8 @@ public class OutboxEventPublisher {
             return new OutboxEventMetadata("Order", e.dto().orderId(), KafkaTopics.MARKET_ORDER_PAYMENT_REQUEST_CANCELED);
         } else if (event instanceof PaymentCompletedEvent e) {
             return new OutboxEventMetadata("Payment", String.valueOf(e.payment().id()), KafkaTopics.PAYMENT_COMPLETED);
+        } else if (event instanceof PaymentFailedEvent e) {
+            return new OutboxEventMetadata("Payment", String.valueOf(e.payment().id()), KafkaTopics.PAYMENT_FAILED);
         } else if (event instanceof PaymentRefundCompletedEvent e) {
             return new OutboxEventMetadata("Payment", e.dto().orderId(), KafkaTopics.PAYMENT_REFUND_COMPLETED);
         } else if (event instanceof SettlementCompletedEvent e) {

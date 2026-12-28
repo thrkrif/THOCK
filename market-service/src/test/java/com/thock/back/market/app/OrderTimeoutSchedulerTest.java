@@ -1,108 +1,58 @@
 package com.thock.back.market.app;
 
-import com.thock.back.market.app.scheduler.OrderTimeoutCancelWorker;
 import com.thock.back.market.app.scheduler.OrderTimeoutScheduler;
 import com.thock.back.market.domain.Order;
 import com.thock.back.market.domain.OrderState;
 import com.thock.back.market.out.repository.OrderRepository;
+import com.thock.back.shared.market.domain.CancelReasonType;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.OptimisticLockingFailureException;
 
-import java.time.LocalDateTime;
-import java.util.Collections;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.never;
+import static org.mockito.BDDMockito.willThrow;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
+/** 기한을 넘긴 주문이 실제로 취소되는지는 OrderSagaTest에서 확인한다. */
 @ExtendWith(MockitoExtension.class)
 class OrderTimeoutSchedulerTest {
 
     @InjectMocks
     private OrderTimeoutScheduler orderTimeoutScheduler;
-
     @Mock
     private OrderRepository orderRepository;
-
     @Mock
-    private OrderTimeoutCancelWorker orderTimeoutCancelWorker;
+    private MarketCancelOrderPaymentUseCase cancelOrderPaymentUseCase;
 
-    private Order createOrderWithId(Long orderId) throws Exception {
-        Order order = mock(Order.class);
-        given(order.getId()).willReturn(orderId);
-        return order;
+    @Test
+    @DisplayName("한 주문의 취소가 실패하거나 다른 요청과 겹쳐도 나머지 주문은 계속 취소한다")
+    void oneFailure_doesNotStopOthers() {
+        List<Order> expired = List.of(order("ORDER-1"), order("ORDER-2"), order("ORDER-3"));
+        given(orderRepository.findByStateAndCreatedAtBefore(eq(OrderState.PENDING_STOCK), any())).willReturn(List.of());
+        given(orderRepository.findByStateAndRequestPaymentDateBefore(eq(OrderState.PENDING_PAYMENT), any()))
+                .willReturn(expired);
+        willThrow(new RuntimeException("DB 오류"))
+                .given(cancelOrderPaymentUseCase).cancelBySystem("ORDER-1", CancelReasonType.PAYMENT_TIMEOUT);
+        willThrow(new OptimisticLockingFailureException("결제가 먼저 완료됨"))
+                .given(cancelOrderPaymentUseCase).cancelBySystem("ORDER-2", CancelReasonType.PAYMENT_TIMEOUT);
+
+        orderTimeoutScheduler.cancelExpiredOrders();
+
+        verify(cancelOrderPaymentUseCase).cancelBySystem("ORDER-3", CancelReasonType.PAYMENT_TIMEOUT);
     }
 
-    @Nested
-    @DisplayName("cancelExpiredOrders 타임아웃 처리 테스트")
-    class CancelExpiredOrdersTest {
-
-        @Test
-        @DisplayName("30분 경과한 주문은 worker로 취소 위임된다")
-        void cancelExpiredOrders_delegatesToWorker() throws Exception {
-            Order expiredOrder = createOrderWithId(1L);
-            given(orderRepository.findByStateAndRequestPaymentDateBefore(
-                    eq(OrderState.PENDING_PAYMENT), any(LocalDateTime.class)))
-                    .willReturn(List.of(expiredOrder));
-
-            orderTimeoutScheduler.cancelExpiredOrders();
-
-            verify(orderTimeoutCancelWorker).cancelOne(1L);
-        }
-
-        @Test
-        @DisplayName("만료된 주문이 없으면 worker가 호출되지 않는다")
-        void cancelExpiredOrders_noExpiredOrders() {
-            given(orderRepository.findByStateAndRequestPaymentDateBefore(
-                    eq(OrderState.PENDING_PAYMENT), any(LocalDateTime.class)))
-                    .willReturn(Collections.emptyList());
-
-            orderTimeoutScheduler.cancelExpiredOrders();
-
-            verify(orderTimeoutCancelWorker, never()).cancelOne(any());
-        }
-
-        @Test
-        @DisplayName("여러 만료 주문을 한 번에 처리한다")
-        void cancelExpiredOrders_multipleOrders_allProcessed() throws Exception {
-            Order expiredOrder1 = createOrderWithId(1L);
-            Order expiredOrder2 = createOrderWithId(2L);
-            given(orderRepository.findByStateAndRequestPaymentDateBefore(
-                    eq(OrderState.PENDING_PAYMENT), any(LocalDateTime.class)))
-                    .willReturn(List.of(expiredOrder1, expiredOrder2));
-
-            orderTimeoutScheduler.cancelExpiredOrders();
-
-            verify(orderTimeoutCancelWorker).cancelOne(1L);
-            verify(orderTimeoutCancelWorker).cancelOne(2L);
-            verify(orderTimeoutCancelWorker, times(2)).cancelOne(any());
-        }
-
-        @Test
-        @DisplayName("한 주문 취소 실패해도 다른 주문은 계속 처리된다")
-        void cancelExpiredOrders_oneFailure_continuesProcessing() throws Exception {
-            Order expiredOrder1 = createOrderWithId(1L);
-            Order expiredOrder2 = createOrderWithId(2L);
-            given(orderRepository.findByStateAndRequestPaymentDateBefore(
-                    eq(OrderState.PENDING_PAYMENT), any(LocalDateTime.class)))
-                    .willReturn(List.of(expiredOrder1, expiredOrder2));
-            doThrow(new RuntimeException("boom")).when(orderTimeoutCancelWorker).cancelOne(1L);
-
-            orderTimeoutScheduler.cancelExpiredOrders();
-
-            verify(orderTimeoutCancelWorker).cancelOne(1L);
-            verify(orderTimeoutCancelWorker).cancelOne(2L);
-        }
+    private Order order(String orderNumber) {
+        Order order = mock(Order.class);
+        given(order.getOrderNumber()).willReturn(orderNumber);
+        return order;
     }
 }

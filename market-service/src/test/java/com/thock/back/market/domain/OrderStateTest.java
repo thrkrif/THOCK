@@ -16,7 +16,7 @@ class OrderStateTest {
 
         @ParameterizedTest
         @EnumSource(value = OrderState.class, names = {
-                "PENDING_PAYMENT", "PAYMENT_COMPLETED", "PREPARING", "SHIPPING", "DELIVERED"
+                "PENDING_STOCK", "PENDING_PAYMENT", "PAYMENT_COMPLETED", "PREPARING", "SHIPPING", "DELIVERED"
         })
         @DisplayName("구매 확정 전까지는 취소/환불 가능하다")
         void beforeConfirmed_isCancellable(OrderState state) {
@@ -46,7 +46,7 @@ class OrderStateTest {
 
         @ParameterizedTest
         @EnumSource(value = OrderState.class, names = {
-                "PENDING_PAYMENT", "PAYMENT_COMPLETED", "PREPARING",
+                "PENDING_STOCK", "PENDING_PAYMENT", "PAYMENT_COMPLETED", "PREPARING",
                 "SHIPPING", "CONFIRMED", "PARTIALLY_CANCELLED", "CANCELLED",
                 "PARTIALLY_REFUNDED", "REFUNDED", "PARTIALLY_SHIPPED"
         })
@@ -74,7 +74,7 @@ class OrderStateTest {
 
         @ParameterizedTest
         @EnumSource(value = OrderState.class, names = {
-                "PENDING_PAYMENT", "PAYMENT_COMPLETED", "PREPARING",
+                "PENDING_STOCK", "PENDING_PAYMENT", "PAYMENT_COMPLETED", "PREPARING",
                 "SHIPPING", "DELIVERED", "CONFIRMED",
                 "PARTIALLY_REFUNDED", "REFUNDED", "PARTIALLY_SHIPPED"
         })

@@ -42,8 +42,10 @@ public class MarketCompleteOrderPaymentUseCase {
         Order order = orderRepository.findByOrderNumber(orderNumber)
                 .orElseThrow(() -> new CustomException(ErrorCode.ORDER_NOT_FOUND));
 
-        // Order 도메인의 completePayment 호출
-        order.completePayment();
+        // 이미 처리했거나, 취소된 주문이라 환불을 요청했으면 장바구니는 그대로 둔다
+        if (!order.completePayment()) {
+            return;
+        }
 
         // 결제 완료 된 후 장바구니에서 주문했던 상품들을 장바구니에서 제거
         Cart cart = cartRepository.findByBuyer(order.getBuyer())

@@ -6,7 +6,9 @@ WITH items AS (
     SELECT order_id, SUM(IF(state IN ('CANCELLED', 'REFUNDED'), total_sale_price, 0)) AS canceled_price
     FROM saga_market.market_order_items GROUP BY order_id
 ), orders AS (
-    SELECT o.order_number, o.state, o.request_payment_date,
+    SELECT o.order_number, o.state,
+           -- 재고 확인은 1분, 결제는 15분 안에 끝나야 한다
+           IF(o.state = 'PENDING_STOCK', o.created_at + INTERVAL 1 MINUTE, o.request_payment_date + INTERVAL 15 MINUTE) AS deadline,
            o.state IN ('CANCELLED', 'REFUNDED') AS canceled,
            o.state IN ('PENDING_STOCK', 'PENDING_PAYMENT') AS pending,
            COALESCE(l.approved, 0) AS approved,
@@ -50,9 +52,21 @@ SELECT '카드는 취소됐는데 주문은 환불 중', COUNT(*) FROM orders WH
 UNION ALL
 SELECT '돈을 냈는데 주문은 결제 대기', COUNT(*) FROM orders WHERE pending AND approved > refunded
 UNION ALL
-SELECT '결제 기한이 지났는데 결제 대기', COUNT(*) FROM orders
-WHERE pending AND request_payment_date < NOW() - INTERVAL 35 MINUTE
+SELECT '기한이 지났는데 끝나지 않은 주문', COUNT(*) FROM orders
+WHERE pending AND deadline < NOW() - INTERVAL 5 MINUTE
 UNION ALL
 -- 토스는 인증 후 10분이 지나면 승인하지 않으므로 그 전에 완료되거나 되돌려져야 한다
 SELECT '15분 넘게 확인 중인 결제', COUNT(*) FROM saga_payment.payment_payments
 WHERE buyer_id BETWEEN @from AND @to AND status = 'PG_PENDING' AND updated_at < NOW() - INTERVAL 15 MINUTE;
+
+-- 재고 예약 기록은 3단계에서 생겼다. 그 전의 코드로도 잴 수 있게, 테이블이 있을 때만 예약 재고와 비교한다.
+SET @compare_reservations = IF(
+    EXISTS(SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'saga_product' AND TABLE_NAME = 'product_stock_reservations'),
+    "SELECT '예약 재고가 예약 기록의 합계와 다름', COUNT(*) FROM (
+         SELECT p.reserved_stock, COALESCE(SUM(IF(r.status = 'RESERVED', r.quantity, 0)), 0) AS recorded
+         FROM saga_product.products p LEFT JOIN saga_product.product_stock_reservations r ON r.product_id = p.id
+         WHERE p.id BETWEEN @from AND @to GROUP BY p.id, p.reserved_stock) s
+     WHERE reserved_stock <> recorded",
+    'DO 0');
+PREPARE compare_reservations FROM @compare_reservations;
+EXECUTE compare_reservations;

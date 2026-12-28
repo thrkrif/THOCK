@@ -22,6 +22,7 @@ public class KafkaTopics {
     // Payment events
     public static final String PAYMENT_REFUND_COMPLETED = "payment.refund.completed";
     public static final String PAYMENT_COMPLETED = "payment.completed";
+    public static final String PAYMENT_FAILED = "payment.failed"; // Listener : market, 예치금 결제 실패
 
     // Settlement events
     public static final String SETTLEMENT_COMPLETED = "settlement.completed";

@@ -7,6 +7,7 @@ import com.thock.back.market.domain.*;
 import com.thock.back.market.in.dto.req.OrderCreateRequest;
 import com.thock.back.market.in.dto.res.OrderCreateResponse;
 import com.thock.back.market.out.api.dto.ProductInfo;
+import com.thock.back.market.out.api.dto.StockReservationRequest;
 import com.thock.back.market.out.repository.CartRepository;
 import com.thock.back.market.out.repository.MarketMemberRepository;
 import com.thock.back.market.out.repository.OrderRepository;
@@ -32,11 +33,22 @@ public class OrderCreationTransaction {
     private final CartRepository cartRepository;
     private final CouponService couponService;
 
-    /** 멱등성 키로 기존 주문을 찾는다. 지갑 조회 전이라 pgAmount에는 예치금을 빼지 않은 금액이 들어 있다. */
+    /**
+     * 멱등성 키로 기존 주문을 찾는다. 지갑 조회 전이라 pgAmount에는 예치금을 빼지 않은 금액이 들어 있다.
+     * 아직 처리 중이거나 취소된 주문이면 결제할 수 없으므로 주문 정보 대신 오류로 알린다.
+     */
     @Transactional(readOnly = true)
     public Optional<OrderCreateResponse> findExistingOrder(Long memberId, String idempotencyKey) {
-        return orderRepository.findByBuyerIdAndIdempotencyKey(memberId, idempotencyKey)
-                .map(order -> OrderCreateResponse.from(order, order.getTotalSalePrice()));
+        Optional<Order> existing = orderRepository.findByBuyerIdAndIdempotencyKey(memberId, idempotencyKey);
+        existing.map(Order::getState).ifPresent(state -> {
+            if (state == OrderState.PENDING_STOCK) {
+                throw new CustomException(ErrorCode.ORDER_IN_PROGRESS);
+            }
+            if (state == OrderState.CANCELLED || state == OrderState.REFUNDED) {
+                throw new CustomException(ErrorCode.ORDER_ALREADY_CANCELLED);
+            }
+        });
+        return existing.map(order -> OrderCreateResponse.from(order, order.getTotalSalePrice()));
     }
 
     /** 외부 API를 호출하기 전에 주문 가능 여부를 확인하고, 조회할 상품 ID를 반환한다. */
@@ -51,10 +63,13 @@ public class OrderCreationTransaction {
                 .toList();
     }
 
-    /** 외부 API를 기다리는 사이 상태가 바뀔 수 있으므로, 회원을 잠근 뒤 다시 검증하고 저장한다. */
+    /**
+     * 주문을 재고 확인 중(PENDING_STOCK)으로 저장하고, 예약할 재고를 돌려준다.
+     * 외부 API를 기다리는 사이 상태가 바뀔 수 있으므로, 회원을 잠근 뒤 다시 검증한다.
+     */
     @Transactional
-    public OrderCreateResponse saveOrder(Long memberId, OrderCreateRequest request, String idempotencyKey,
-                                         Map<Long, ProductInfo> productMap, Long balance) {
+    public StockReservationRequest saveOrder(Long memberId, OrderCreateRequest request, String idempotencyKey,
+                                             Map<Long, ProductInfo> productMap) {
         MarketMember buyer = marketMemberRepository.findByIdForUpdate(memberId)
                 .orElseThrow(() -> new CustomException(ErrorCode.CART_USER_NOT_FOUND));
         validateNoPendingOrder(memberId);
@@ -72,22 +87,29 @@ public class OrderCreationTransaction {
             savedOrder.applyCoupon(request.couponId(), discount);
         }
 
-        Long pgAmount = Math.max(0L, savedOrder.getTotalSalePrice() - balance);
+        return new StockReservationRequest(savedOrder.getOrderNumber(), savedOrder.getStockItems());
+    }
 
-        savedOrder.requestPayment(balance);
+    /** 재고를 예약한 주문의 결제를 요청한다. 그 사이 취소된 주문이면 예외가 나고, 재고는 취소할 때 보낸 이벤트가 푼다. */
+    @Transactional
+    public OrderCreateResponse requestPayment(String orderNumber, Long balance) {
+        Order order = orderRepository.findByOrderNumber(orderNumber)
+                .orElseThrow(() -> new CustomException(ErrorCode.ORDER_NOT_FOUND));
+
+        order.requestPayment(balance);
 
         log.info("✅ 주문 생성 완료: orderId={}, orderNumber={}, buyerId={}, totalAmount={}, itemCount={}",
-                savedOrder.getId(),
-                savedOrder.getOrderNumber(),
-                buyer.getId(),
-                savedOrder.getTotalSalePrice(),
-                savedOrder.getItems().size());
+                order.getId(),
+                orderNumber,
+                order.getBuyer().getId(),
+                order.getTotalSalePrice(),
+                order.getItems().size());
 
-        return OrderCreateResponse.from(savedOrder, pgAmount);
+        return OrderCreateResponse.from(order, Math.max(0L, order.getTotalSalePrice() - balance));
     }
 
     private void validateNoPendingOrder(Long memberId) {
-        if (orderRepository.existsByBuyerIdAndState(memberId, OrderState.PENDING_PAYMENT)) {
+        if (orderRepository.existsByBuyerIdAndStateIn(memberId, List.of(OrderState.PENDING_STOCK, OrderState.PENDING_PAYMENT))) {
             throw new CustomException(ErrorCode.ORDER_PENDING_EXISTS);
         }
     }

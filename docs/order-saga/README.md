@@ -8,7 +8,7 @@
 | 1 | payment: 승인 | [1-payment-approval.md](1-payment-approval.md) | #50 |
 | 1 | payment: 환불 | [1-payment-refund.md](1-payment-refund.md) | #52 |
 | 3 | product: 주문별 재고 예약 | [3-stock-reservation.md](3-stock-reservation.md) | #54 |
-| 4 | market: 주문 흐름 전환. 이 단계에서 Saga가 적용된다 | 예정 | #55 |
+| 4 | market: 주문 흐름 전환. **이 단계에서 Saga가 적용됐다** | [4-order-saga.md](4-order-saga.md) | #55 |
 | 2 | common: 이벤트 유실 방지. Saga를 먼저 적용하려고 뒤로 옮겼다 | 예정 | |
 | 5 | 같은 조건으로 다시 측정 | 예정 | |
 

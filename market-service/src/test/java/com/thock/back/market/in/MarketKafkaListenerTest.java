@@ -11,6 +11,7 @@ import com.thock.back.shared.member.dto.MemberDto;
 import com.thock.back.shared.member.event.MemberJoinedEvent;
 import com.thock.back.shared.payment.dto.PaymentDto;
 import com.thock.back.shared.payment.event.PaymentCompletedEvent;
+import com.thock.back.shared.payment.event.PaymentFailedEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -114,6 +115,21 @@ class MarketKafkaListenerTest {
         listener.handle(event);
 
         verify(marketFacade).completeOrderPayment("ORDER-TEST-2");
+    }
+
+    @Test
+    @DisplayName("PaymentFailedEvent를 받으면 주문을 취소한다")
+    void handlePaymentFailed_cancelsOrder() {
+        PaymentFailedEvent event = new PaymentFailedEvent(paymentDto(12L, "ORDER-TEST-3"));
+
+        when(keyResolver.paymentFailed(event)).thenReturn("payment-failed:ORDER-TEST-3:12");
+        when(inboxGuardProvider.getIfAvailable()).thenReturn(inboxGuard);
+        when(inboxGuard.tryClaim("payment-failed:ORDER-TEST-3:12", KafkaTopics.PAYMENT_FAILED, CONSUMER_GROUP))
+                .thenReturn(true);
+
+        listener.handle(event);
+
+        verify(marketFacade).failOrderPayment("ORDER-TEST-3");
     }
 
     private MemberDto memberDto(Long memberId) {

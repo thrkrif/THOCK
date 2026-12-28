@@ -70,6 +70,11 @@ class OrderTest {
         return item;
     }
 
+    private void pay(Order order) {
+        order.requestPayment(0L);
+        order.completePayment();
+    }
+
     private void setEntityId(Object entity, Long id) throws Exception {
         Class<?> clazz = entity.getClass();
         while (clazz != null) {
@@ -90,7 +95,7 @@ class OrderTest {
     class CancelItemsTest {
 
         @Test
-        @DisplayName("결제 전 상태에서 부분 취소가 성공한다")
+        @DisplayName("결제 전에는 모든 상품을 선택해야 취소할 수 있다")
         void cancelItems_beforePayment_success() throws Exception {
             // given
             OrderItem item = addItemToOrder(order, 1L);
@@ -175,13 +180,14 @@ class OrderTest {
             // given
             OrderItem item1 = addItemToOrder(order, 1L);
             OrderItem item2 = addItemToOrder(order, 2L);
+            pay(order);
 
             // item1만 취소
             order.cancelItems(List.of(1L), CancelReasonType.CHANGE_OF_MIND, null);
 
             // then
             assertThat(item1.getState()).isEqualTo(OrderItemState.CANCELLED);
-            assertThat(item2.getState()).isEqualTo(OrderItemState.PENDING_PAYMENT);
+            assertThat(item2.getState()).isEqualTo(OrderItemState.PAYMENT_COMPLETED);
             assertThat(order.getState()).isEqualTo(OrderState.PARTIALLY_CANCELLED);
         }
 
@@ -209,6 +215,7 @@ class OrderTest {
         void cancel_pendingPayment_success() throws Exception {
             // given
             addItemToOrder(order, 1L);
+            order.requestPayment(0L);
             assertThat(order.getState()).isEqualTo(OrderState.PENDING_PAYMENT);
 
             // when
@@ -324,44 +331,6 @@ class OrderTest {
     }
 
     @Nested
-    @DisplayName("cancelRequestPayment 결제 요청 중 취소 테스트")
-    class CancelRequestPaymentTest {
-
-        @Test
-        @DisplayName("결제 요청 중 상태에서 취소 성공")
-        void cancelRequestPayment_inProgress_success() throws Exception {
-            // given
-            addItemToOrder(order, 1L);
-
-            // 결제 요청 중 상태로 변경
-            Field requestPaymentDateField = Order.class.getDeclaredField("requestPaymentDate");
-            requestPaymentDateField.setAccessible(true);
-            requestPaymentDateField.set(order, LocalDateTime.now());
-
-            assertThat(order.isPaymentInProgress()).isTrue();
-
-            // when
-            order.cancelRequestPayment(CancelReasonType.CHANGE_OF_MIND, null);
-
-            // then
-            assertThat(order.getState()).isEqualTo(OrderState.CANCELLED);
-            assertThat(order.isPaymentInProgress()).isFalse();
-        }
-
-        @Test
-        @DisplayName("결제 요청 중이 아닌 상태에서 취소 시 예외 발생")
-        void cancelRequestPayment_notInProgress_throwsException() throws Exception {
-            // given
-            addItemToOrder(order, 1L);
-            assertThat(order.isPaymentInProgress()).isFalse();
-
-            // when & then
-            assertThatThrownBy(() -> order.cancelRequestPayment(CancelReasonType.CHANGE_OF_MIND, null))
-                    .isInstanceOf(CustomException.class);
-        }
-    }
-
-    @Nested
     @DisplayName("취소 사유 저장 테스트")
     class CancelReasonTest {
 
@@ -420,6 +389,7 @@ class OrderTest {
             OrderItem item1 = addItemToOrder(order, 1L);
             OrderItem item2 = addItemToOrder(order, 2L);
             OrderItem item3 = addItemToOrder(order, 3L);
+            pay(order);
 
             // when - 2개만 취소
             order.cancelItems(List.of(1L, 2L), CancelReasonType.WRONG_OPTION, null);
@@ -427,7 +397,7 @@ class OrderTest {
             // then
             assertThat(item1.getState()).isEqualTo(OrderItemState.CANCELLED);
             assertThat(item2.getState()).isEqualTo(OrderItemState.CANCELLED);
-            assertThat(item3.getState()).isEqualTo(OrderItemState.PENDING_PAYMENT);
+            assertThat(item3.getState()).isEqualTo(OrderItemState.PAYMENT_COMPLETED);
             assertThat(order.getState()).isEqualTo(OrderState.PARTIALLY_CANCELLED);
         }
 
@@ -464,9 +434,9 @@ class OrderTest {
         }
 
         @Test
-        @DisplayName("주문 생성 시 초기 상태는 PENDING_PAYMENT이다")
-        void createOrder_initialState_isPendingPayment() {
-            assertThat(order.getState()).isEqualTo(OrderState.PENDING_PAYMENT);
+        @DisplayName("주문 생성 시 초기 상태는 PENDING_STOCK이다")
+        void createOrder_initialState_isPendingStock() {
+            assertThat(order.getState()).isEqualTo(OrderState.PENDING_STOCK);
         }
 
         @Test
@@ -790,7 +760,7 @@ class OrderTest {
             // given
             OrderItem item1 = addItemToOrder(order, 1L);
             OrderItem item2 = addItemToOrder(order, 2L);
-            assertThat(order.getState()).isEqualTo(OrderState.PENDING_PAYMENT);
+            order.requestPayment(0L);
 
             // when
             order.completePayment();
@@ -814,11 +784,11 @@ class OrderTest {
         }
 
         @Test
-        @DisplayName("결제 대기 상태가 아닌 주문에 대해 결제 완료 요청 시 예외 발생")
-        void completePayment_notPending_throwsException() throws Exception {
+        @DisplayName("결제를 요청하지 않은 주문에 대해 결제 완료 요청 시 예외 발생")
+        void completePayment_notRequested_throwsException() throws Exception {
             // given
             addItemToOrder(order, 1L);
-            setOrderState(order, OrderState.CANCELLED);
+            assertThat(order.getState()).isEqualTo(OrderState.PENDING_STOCK);
 
             // when & then
             assertThatThrownBy(() -> order.completePayment())

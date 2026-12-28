@@ -94,7 +94,7 @@ class OrderRepositoryPagingTest {
         assertThat(newest.representativeProductName()).isEqualTo("상품" + (ORDER_COUNT - 1));
         assertThat(newest.itemCount()).isEqualTo(2);
         assertThat(newest.totalSalePrice()).isEqualTo(2700L);
-        assertThat(newest.state()).isEqualTo(OrderState.PENDING_PAYMENT);
+        assertThat(newest.state()).isEqualTo(OrderState.PENDING_STOCK);
     }
 
     @Test

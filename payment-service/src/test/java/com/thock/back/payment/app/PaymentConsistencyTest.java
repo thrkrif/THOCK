@@ -5,9 +5,12 @@ import com.thock.back.payment.app.scheduler.PaymentConfirmScheduler;
 import com.thock.back.payment.domain.PaymentStatus;
 import com.thock.back.payment.out.PaymentLogRepository;
 import com.thock.back.payment.support.PaymentIntegrationTest;
+import com.thock.back.shared.market.dto.OrderDto;
 import com.thock.back.shared.market.event.MarketOrderBeforePaymentCanceledEvent;
+import com.thock.back.shared.market.event.MarketOrderPaymentCompletedEvent;
 import com.thock.back.shared.payment.dto.BeforePaymentCancelRequestDto;
 import com.thock.back.shared.payment.event.PaymentCompletedEvent;
+import com.thock.back.shared.payment.event.PaymentFailedEvent;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,6 +27,7 @@ import java.util.function.Supplier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.isA;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
@@ -278,6 +282,25 @@ class PaymentConsistencyTest extends PaymentIntegrationTest {
         assertThat(errorCode(response)).isEqualTo(ErrorCode.PAYMENT_CANCELED.getCode());
         // 프론트는 이 코드를 "이미 결제 완료"로 보고 성공 화면을 띄운다
         assertThat(response.getContentAsString()).doesNotContain(ErrorCode.PAYMENT_NOT_REQUEST.getCode());
+    }
+
+    @Test
+    @DisplayName("예치금으로 결제하지 못한 주문은 한 번만 시도하고 실패를 알린다")
+    void walletPaymentFailure_isReported() {
+        givenPayment(1L, 1L, 9_000L); // 회원과 지갑을 만든다
+        String orderId = "ORDER-WALLET-" + memberId;
+        MarketOrderPaymentCompletedEvent event = new MarketOrderPaymentCompletedEvent(
+                new OrderDto(memberId, memberId, "buyer", orderId, 10_000L));
+
+        listener.handle(event);
+        listener.handle(event);
+        assertThat(statusOf(orderId)).isEqualTo(PaymentStatus.CANCELED);
+        cancelBeforePayment(orderId); // 실패를 알게 된 market이 주문을 취소하면서 보낸다
+
+        assertThat(walletBalance()).isEqualTo(9_000L);
+        assertThat(statusOf(orderId)).isEqualTo(PaymentStatus.CANCELED);
+        verify(eventPublisher).publish(argThat(published ->
+                published instanceof PaymentFailedEvent failed && failed.payment().orderId().equals(orderId)));
     }
 
     @Test

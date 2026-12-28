@@ -2,6 +2,9 @@ package com.thock.back.market.out.client.fallback;
 
 import com.thock.back.global.exception.CustomException;
 import com.thock.back.global.exception.ErrorCode;
+import com.thock.back.market.out.api.dto.ProductInfo;
+import com.thock.back.market.out.api.dto.StockReservationRequest;
+import com.thock.back.market.out.api.dto.StockReservationResult;
 import com.thock.back.market.out.client.ProductClient;
 import feign.FeignException;
 import feign.RetryableException;
@@ -11,6 +14,7 @@ import org.springframework.cloud.openfeign.FallbackFactory;
 import org.springframework.stereotype.Component;
 
 import java.lang.reflect.UndeclaredThrowableException;
+import java.util.List;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 
@@ -28,48 +32,60 @@ public class ProductClientFallbackFactory implements FallbackFactory<ProductClie
                 root.getClass().getSimpleName(),
                 root);
 
-        return productIds -> {
-            if (root instanceof CustomException ce) throw ce;
-            /** ⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆
-             * 사실 지금은 필요 없는데 확장용
-             * - 나중에 ErrorDecoder에서 CustomException으로 변환할 때
-             * - 다른 래핑/재호출 경로에서 이미 CustomException이 들어올 때
-             *
-             * 왜 필요 없냐면 "서비스 내부 예외 타입은 HTTP 넘어오면 사라진다"
-             * product에서 CustomException을 던져도 market에서는 Java 예외로 받는게 아니라 HTTP 응답 으로 받음
-             * FeignException으로 받는다는 얘기임
-             *
-             * 정리하자면
-             * - HTTP 4xx/5xx 응답 -> FeignException
-             * - 연결 실패/타임아웃 -> RetryableException (또는 하위 원인)
-             * - CB OPEN 차단 -> CallNotPermittedException (fallback에서 받음)
-             * -> fallback이 없으면 NoFallbackAvailableException를 던짐
-             */
-
-            // 서킷 OPEN 차단
-            if (root instanceof CallNotPermittedException) {
-                throw new CustomException(ErrorCode.SERVICE_UNAVAILABLE);
+        return new ProductClient() {
+            @Override
+            public List<ProductInfo> getProducts(List<Long> productIds) {
+                throw toCustomException(root);
             }
 
-            // 네트워크/타임아웃/재시도 실패 계열
-            if (root instanceof RetryableException) {
-                throw new CustomException(ErrorCode.SERVICE_UNAVAILABLE);
+            @Override
+            public StockReservationResult reserveStock(StockReservationRequest request) {
+                throw toCustomException(root);
             }
-
-            // FeignException 상태코드 분기 - HTTP 에러는 status로 분기(선택)
-            if (root instanceof FeignException fe) {
-                int status = fe.status();
-                if (status >= 500) {
-                    throw new CustomException(ErrorCode.SERVICE_UNAVAILABLE);
-                }
-                // 4xx를 어떻게 할지는 정책(예: NOT_FOUND 등)
-                // 필요하면 status별로 ErrorCode 매핑
-                throw new CustomException(ErrorCode.CART_PRODUCT_API_FAILED);
-            }
-
-            // 그 외는 일반 실패로 처리
-            throw new CustomException(ErrorCode.CART_PRODUCT_API_FAILED);
         };
+    }
+
+    private CustomException toCustomException(Throwable root) {
+        if (root instanceof CustomException ce) return ce;
+        /** ⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆⬆
+         * 사실 지금은 필요 없는데 확장용
+         * - 나중에 ErrorDecoder에서 CustomException으로 변환할 때
+         * - 다른 래핑/재호출 경로에서 이미 CustomException이 들어올 때
+         *
+         * 왜 필요 없냐면 "서비스 내부 예외 타입은 HTTP 넘어오면 사라진다"
+         * product에서 CustomException을 던져도 market에서는 Java 예외로 받는게 아니라 HTTP 응답 으로 받음
+         * FeignException으로 받는다는 얘기임
+         *
+         * 정리하자면
+         * - HTTP 4xx/5xx 응답 -> FeignException
+         * - 연결 실패/타임아웃 -> RetryableException (또는 하위 원인)
+         * - CB OPEN 차단 -> CallNotPermittedException (fallback에서 받음)
+         * -> fallback이 없으면 NoFallbackAvailableException를 던짐
+         */
+
+        // 서킷 OPEN 차단
+        if (root instanceof CallNotPermittedException) {
+            return new CustomException(ErrorCode.SERVICE_UNAVAILABLE);
+        }
+
+        // 네트워크/타임아웃/재시도 실패 계열
+        if (root instanceof RetryableException) {
+            return new CustomException(ErrorCode.SERVICE_UNAVAILABLE);
+        }
+
+        // FeignException 상태코드 분기 - HTTP 에러는 status로 분기(선택)
+        if (root instanceof FeignException fe) {
+            int status = fe.status();
+            if (status >= 500) {
+                return new CustomException(ErrorCode.SERVICE_UNAVAILABLE);
+            }
+            // 4xx를 어떻게 할지는 정책(예: NOT_FOUND 등)
+            // 필요하면 status별로 ErrorCode 매핑
+            return new CustomException(ErrorCode.CART_PRODUCT_API_FAILED);
+        }
+
+        // 그 외는 일반 실패로 처리
+        return new CustomException(ErrorCode.CART_PRODUCT_API_FAILED);
     }
 
     // Feign이 내부적으로 예외를 감쌀 때 실제 원인을 꺼내는 로직

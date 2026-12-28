@@ -91,7 +91,9 @@ public class ApiV1OrderController {
             @ApiResponse(responseCode = "201", description = "주문 생성 성공", content = @Content(mediaType = "application/json", schema = @Schema(implementation = OrderCreateResponse.class))),
             @ApiResponse(responseCode = "400", description = "잘못된 요청 (유효성 검증 실패, 장바구니가 비어있음, 재고 부족 등)", content = @Content(mediaType = "application/json", schema = @Schema(implementation = ErrorResponse.class))),
             @ApiResponse(responseCode = "404", description = "사용자 또는 장바구니를 찾을 수 없음", content = @Content(mediaType = "application/json", schema = @Schema(implementation = ErrorResponse.class))),
-            @ApiResponse(responseCode = "500", description = "서버 내부 오류 (상품 정보 조회 실패 등)", content = @Content(mediaType = "application/json", schema = @Schema(implementation = ErrorResponse.class)))
+            @ApiResponse(responseCode = "409", description = "결제 대기 중인 주문이 있거나, 같은 멱등성 키의 주문이 처리 중 또는 취소됨", content = @Content(mediaType = "application/json", schema = @Schema(implementation = ErrorResponse.class))),
+            @ApiResponse(responseCode = "500", description = "서버 내부 오류 (상품 정보 조회 실패 등)", content = @Content(mediaType = "application/json", schema = @Schema(implementation = ErrorResponse.class))),
+            @ApiResponse(responseCode = "503", description = "재고를 예약하지 못해 주문이 취소됨", content = @Content(mediaType = "application/json", schema = @Schema(implementation = ErrorResponse.class)))
     })
     @PostMapping
     public ResponseEntity<OrderCreateResponse> createOrder(
@@ -130,7 +132,7 @@ public class ApiV1OrderController {
 
     @Operation(
             summary = "주문 상품 부분 취소",
-            description = "주문 내 선택한 상품들을 취소합니다. " +
+            description = "주문 내 선택한 상품들을 취소합니다. 결제하기 전에는 모든 상품을 선택해야 합니다. " +
                     "단건 취소: [1], 다건 취소: [1, 2, 3], 결제 완료된 경우 해당 상품 금액만큼 부분 환불됩니다.",
             requestBody = @io.swagger.v3.oas.annotations.parameters.RequestBody(
                     description = "삭제할 상품 ID 리스트",
