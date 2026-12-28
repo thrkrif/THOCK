@@ -37,4 +37,8 @@ UNION ALL
 SELECT '돈을 냈는데 주문은 결제 대기', COUNT(*) FROM orders WHERE pending AND approved > refunded
 UNION ALL
 SELECT '결제 기한이 지났는데 결제 대기', COUNT(*) FROM orders
-WHERE pending AND request_payment_date < NOW() - INTERVAL 35 MINUTE;
+WHERE pending AND request_payment_date < NOW() - INTERVAL 35 MINUTE
+UNION ALL
+-- 토스는 인증 후 10분이 지나면 승인하지 않으므로 그 전에 완료되거나 되돌려져야 한다
+SELECT '15분 넘게 확인 중인 결제', COUNT(*) FROM saga_payment.payment_payments
+WHERE buyer_id BETWEEN @from AND @to AND status = 'PG_PENDING' AND updated_at < NOW() - INTERVAL 15 MINUTE;

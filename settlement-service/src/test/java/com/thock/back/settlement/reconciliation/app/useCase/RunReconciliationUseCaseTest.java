@@ -301,6 +301,27 @@ class RunReconciliationUseCaseTest {
     }
 
     @Test
+    @DisplayName("[성공] 주문 번호에 구분값이 붙은 PG 데이터도 우리 주문과 맞춘다")
+    void execute_Success_PgOrderNumberWithSuffix() {
+        // given: 결제창을 열 때마다 PG에 보내는 주문 번호 뒤에 다른 구분값을 붙인다
+        String orderNo = "ORDER-20260211-0A1B2C3D4E5F";
+        PgSalesRaw pgRaw = createPgRaw(orderNo + "-k3j9", PgStatus.PAID, 50000L);
+        SalesLog internalLog = createSalesLog(orderNo, TransactionType.PAYMENT, 50000L);
+
+        when(pgSalesRawRepository.findAllByTransactedAtBetween(any(), any()))
+                .thenReturn(List.of(pgRaw));
+        when(salesLogRepository.findByOrderNoIn(List.of(orderNo)))
+                .thenReturn(List.of(internalLog));
+
+        // when
+        runReconciliationUseCase.execute(testDate);
+
+        // then
+        assertThat(internalLog.getReconciliationStatus()).isEqualTo(ReconciliationStatus.MATCH);
+        verify(mismatchLogRepository, never()).save(any());
+    }
+
+    @Test
     @DisplayName("[성공] 다중 상품 일치 - 키보드 4만, 마우스 2만 (PG 6만) 대사 완벽 통과")
     void execute_Success_MultiItemMatch() {
         // given: 상품이 여러 개 담긴 장바구니 결제 상황

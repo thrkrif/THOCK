@@ -6,6 +6,7 @@ import com.thock.back.global.exception.CustomException;
 import com.thock.back.shared.market.domain.CancelReasonType;
 import com.thock.back.shared.member.domain.MemberRole;
 import com.thock.back.shared.member.domain.MemberState;
+import com.thock.back.shared.payment.domain.PgOrderNumber;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -451,6 +452,16 @@ class OrderTest {
     @Nested
     @DisplayName("Order 생성 테스트")
     class OrderCreationTest {
+
+        // payment와 settlement는 PG가 돌려준 번호에서 구분값을 떼고 주문을 찾는다. 주문 번호 형식을 바꾸면 PgOrderNumber도 바꿔야 한다
+        @Test
+        @DisplayName("PG에 보낸 주문 번호에서 구분값을 떼면 주문 번호가 된다")
+        void orderNumber_isRestoredFromPgOrderNumber() {
+            String orderNumber = order.getOrderNumber();
+
+            assertThat(PgOrderNumber.toOrderNumber(orderNumber + "-k3j9")).isEqualTo(orderNumber);
+            assertThat(PgOrderNumber.toOrderNumber(orderNumber)).isEqualTo(orderNumber);
+        }
 
         @Test
         @DisplayName("주문 생성 시 초기 상태는 PENDING_PAYMENT이다")
