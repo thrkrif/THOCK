@@ -31,7 +31,7 @@ public class OrderTimeoutScheduler {
     @Value("${market.order.stock-timeout-minutes:1}")
     private int stockTimeoutMinutes;
 
-    @Value("${market.order.payment-timeout-minutes:15}")
+    @Value("${market.order.payment-timeout-minutes:5}")
     private int paymentTimeoutMinutes;
 
     @Scheduled(fixedDelayString = "${market.order.timeout-check-interval-ms:60000}")

@@ -7,8 +7,8 @@ WITH items AS (
     FROM saga_market.market_order_items GROUP BY order_id
 ), orders AS (
     SELECT o.order_number, o.state,
-           -- 재고 확인은 1분, 결제는 15분 안에 끝나야 한다
-           IF(o.state = 'PENDING_STOCK', o.created_at + INTERVAL 1 MINUTE, o.request_payment_date + INTERVAL 15 MINUTE) AS deadline,
+           -- 재고 확인은 1분, 결제는 5분 안에 끝나야 한다
+           IF(o.state = 'PENDING_STOCK', o.created_at + INTERVAL 1 MINUTE, o.request_payment_date + INTERVAL 5 MINUTE) AS deadline,
            o.state IN ('CANCELLED', 'REFUNDED') AS canceled,
            o.state IN ('PENDING_STOCK', 'PENDING_PAYMENT') AS pending,
            COALESCE(l.approved, 0) AS approved,
