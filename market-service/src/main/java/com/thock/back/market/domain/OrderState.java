@@ -46,8 +46,8 @@ public enum OrderState {
         return this == DELIVERED;
     }
 
-    // 환불 완료 가능한 상태인지 체크 (취소된 주문만 환불 완료 처리 가능)
-    public boolean canCompleteRefund() {
-        return this == CANCELLED || this == PARTIALLY_CANCELLED;
+    // 모든 상품이 취소됐는지 확인. 환불까지 끝났으면 REFUNDED다
+    public boolean isFullyCancelled() {
+        return this == CANCELLED || this == REFUNDED;
     }
 }

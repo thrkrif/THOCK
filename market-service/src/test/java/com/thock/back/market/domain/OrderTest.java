@@ -11,6 +11,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 import java.lang.reflect.Field;
 import java.time.LocalDateTime;
@@ -514,73 +516,42 @@ class OrderTest {
             assertThat(item2.getState()).isEqualTo(OrderItemState.REFUNDED);
         }
 
-        @Test
-        @DisplayName("부분 취소 후 환불 완료 시 주문 상태가 PARTIALLY_REFUNDED가 되고 나머지 아이템은 강제 확정된다")
-        void completeRefund_partiallyCancelled_becomesPartiallyRefunded() throws Exception {
-            // given
+        @ParameterizedTest
+        @EnumSource(value = OrderItemState.class, names = {"PAYMENT_COMPLETED", "PREPARING", "SHIPPING", "DELIVERED", "CONFIRMED"})
+        @DisplayName("일부만 환불하면 나머지 상품은 원래 상태로 남아 배송과 구매 확정을 이어 간다")
+        void completeRefund_keepsRemainingItem(OrderItemState remaining) throws Exception {
             OrderItem item1 = addItemToOrder(order, 1L);
             OrderItem item2 = addItemToOrder(order, 2L);
+            setOrderState(order, OrderState.PARTIALLY_CANCELLED);
+            setOrderItemState(item1, OrderItemState.CANCELLED);
+            setOrderItemState(item2, remaining);
 
-            // 결제 완료 상태로 변경
-            setOrderState(order, OrderState.PAYMENT_COMPLETED);
-            setOrderItemState(item1, OrderItemState.PAYMENT_COMPLETED);
-            setOrderItemState(item2, OrderItemState.PAYMENT_COMPLETED);
+            order.completeRefund();
 
-            // item1만 부분 취소
+            assertThat(item1.getState()).isEqualTo(OrderItemState.REFUNDED);
+            assertThat(item2.getState()).isEqualTo(remaining);
+            assertThat(order.getState()).isEqualTo(OrderState.PARTIALLY_REFUNDED);
+        }
+
+        @Test
+        @DisplayName("먼저 환불된 상품이 있어도 나머지를 모두 취소하면 CANCELLED, 환불이 끝나면 REFUNDED가 된다")
+        void completeRefund_canceledOneByOne_becomesRefunded() throws Exception {
+            addItemToOrder(order, 1L);
+            addItemToOrder(order, 2L);
+            addItemToOrder(order, 3L);
+            pay(order);
+
             order.cancelItems(List.of(1L), CancelReasonType.CHANGE_OF_MIND, null);
+            order.completeRefund();
+            order.cancelItems(List.of(2L), CancelReasonType.CHANGE_OF_MIND, null);
             assertThat(order.getState()).isEqualTo(OrderState.PARTIALLY_CANCELLED);
-            assertThat(item1.getState()).isEqualTo(OrderItemState.CANCELLED);
-            assertThat(item2.getState()).isEqualTo(OrderItemState.PAYMENT_COMPLETED);
-
-            // when - 환불 완료
             order.completeRefund();
-
-            // then
             assertThat(order.getState()).isEqualTo(OrderState.PARTIALLY_REFUNDED);
-            assertThat(item1.getState()).isEqualTo(OrderItemState.REFUNDED);
-            assertThat(item2.getState()).isEqualTo(OrderItemState.CONFIRMED); // 강제 확정
-        }
 
-        @Test
-        @DisplayName("부분 환불 시 SHIPPING 상태인 아이템도 강제 확정된다")
-        void completeRefund_shippingItem_forcedConfirm() throws Exception {
-            // given
-            OrderItem item1 = addItemToOrder(order, 1L);
-            OrderItem item2 = addItemToOrder(order, 2L);
-
-            // item1: 취소됨, item2: 배송중
-            setOrderState(order, OrderState.PARTIALLY_CANCELLED);
-            setOrderItemState(item1, OrderItemState.CANCELLED);
-            setOrderItemState(item2, OrderItemState.SHIPPING);
-
-            // when - 환불 완료
+            order.cancelItems(List.of(3L), CancelReasonType.CHANGE_OF_MIND, null);
+            assertThat(order.getState()).isEqualTo(OrderState.CANCELLED);
             order.completeRefund();
-
-            // then
-            assertThat(order.getState()).isEqualTo(OrderState.PARTIALLY_REFUNDED);
-            assertThat(item1.getState()).isEqualTo(OrderItemState.REFUNDED);
-            assertThat(item2.getState()).isEqualTo(OrderItemState.CONFIRMED); // 강제 확정
-        }
-
-        @Test
-        @DisplayName("부분 환불 시 DELIVERED 상태인 아이템도 강제 확정된다")
-        void completeRefund_deliveredItem_forcedConfirm() throws Exception {
-            // given
-            OrderItem item1 = addItemToOrder(order, 1L);
-            OrderItem item2 = addItemToOrder(order, 2L);
-
-            // item1: 취소됨, item2: 배송완료
-            setOrderState(order, OrderState.PARTIALLY_CANCELLED);
-            setOrderItemState(item1, OrderItemState.CANCELLED);
-            setOrderItemState(item2, OrderItemState.DELIVERED);
-
-            // when - 환불 완료
-            order.completeRefund();
-
-            // then
-            assertThat(order.getState()).isEqualTo(OrderState.PARTIALLY_REFUNDED);
-            assertThat(item1.getState()).isEqualTo(OrderItemState.REFUNDED);
-            assertThat(item2.getState()).isEqualTo(OrderItemState.CONFIRMED); // 강제 확정
+            assertThat(order.getState()).isEqualTo(OrderState.REFUNDED);
         }
 
         @Test
@@ -619,135 +590,6 @@ class OrderTest {
                     .isInstanceOf(CustomException.class);
         }
 
-        @Test
-        @DisplayName("부분 취소 후 남은 아이템이 이미 CONFIRMED인 경우 PARTIALLY_REFUNDED가 된다")
-        void completeRefund_remainingItemAlreadyConfirmed_becomesPartiallyRefunded() throws Exception {
-            // given
-            OrderItem item1 = addItemToOrder(order, 1L);
-            OrderItem item2 = addItemToOrder(order, 2L);
-
-            // item1: 취소됨, item2: 이미 구매확정
-            setOrderState(order, OrderState.PARTIALLY_CANCELLED);
-            setOrderItemState(item1, OrderItemState.CANCELLED);
-            setOrderItemState(item2, OrderItemState.CONFIRMED);
-
-            // when - 환불 완료
-            order.completeRefund();
-
-            // then
-            assertThat(order.getState()).isEqualTo(OrderState.PARTIALLY_REFUNDED);
-            assertThat(item1.getState()).isEqualTo(OrderItemState.REFUNDED);
-            assertThat(item2.getState()).isEqualTo(OrderItemState.CONFIRMED); // 그대로 유지
-        }
-
-        @Test
-        @DisplayName("부분 취소 + 일부 CONFIRMED + 일부 ACTIVE인 경우 ACTIVE만 강제 확정된다")
-        void completeRefund_mixedStates_onlyActiveForcedConfirm() throws Exception {
-            // given
-            OrderItem item1 = addItemToOrder(order, 1L);
-            OrderItem item2 = addItemToOrder(order, 2L);
-            OrderItem item3 = addItemToOrder(order, 3L);
-
-            // item1: 취소됨, item2: 이미 구매확정, item3: 배송중
-            setOrderState(order, OrderState.PARTIALLY_CANCELLED);
-            setOrderItemState(item1, OrderItemState.CANCELLED);
-            setOrderItemState(item2, OrderItemState.CONFIRMED);
-            setOrderItemState(item3, OrderItemState.SHIPPING);
-
-            // when - 환불 완료
-            order.completeRefund();
-
-            // then
-            assertThat(order.getState()).isEqualTo(OrderState.PARTIALLY_REFUNDED);
-            assertThat(item1.getState()).isEqualTo(OrderItemState.REFUNDED);
-            assertThat(item2.getState()).isEqualTo(OrderItemState.CONFIRMED); // 그대로
-            assertThat(item3.getState()).isEqualTo(OrderItemState.CONFIRMED); // 강제 확정
-        }
-    }
-
-    @Nested
-    @DisplayName("OrderItem forceConfirm 강제 확정 테스트")
-    class ForceConfirmTest {
-
-        @Test
-        @DisplayName("PAYMENT_COMPLETED 상태에서 강제 확정 성공")
-        void forceConfirm_paymentCompleted_success() throws Exception {
-            // given
-            OrderItem item = addItemToOrder(order, 1L);
-            setOrderItemState(item, OrderItemState.PAYMENT_COMPLETED);
-
-            // when
-            item.forceConfirm();
-
-            // then
-            assertThat(item.getState()).isEqualTo(OrderItemState.CONFIRMED);
-        }
-
-        @Test
-        @DisplayName("PREPARING 상태에서 강제 확정 성공")
-        void forceConfirm_preparing_success() throws Exception {
-            // given
-            OrderItem item = addItemToOrder(order, 1L);
-            setOrderItemState(item, OrderItemState.PREPARING);
-
-            // when
-            item.forceConfirm();
-
-            // then
-            assertThat(item.getState()).isEqualTo(OrderItemState.CONFIRMED);
-        }
-
-        @Test
-        @DisplayName("SHIPPING 상태에서 강제 확정 성공")
-        void forceConfirm_shipping_success() throws Exception {
-            // given
-            OrderItem item = addItemToOrder(order, 1L);
-            setOrderItemState(item, OrderItemState.SHIPPING);
-
-            // when
-            item.forceConfirm();
-
-            // then
-            assertThat(item.getState()).isEqualTo(OrderItemState.CONFIRMED);
-        }
-
-        @Test
-        @DisplayName("DELIVERED 상태에서 강제 확정 성공")
-        void forceConfirm_delivered_success() throws Exception {
-            // given
-            OrderItem item = addItemToOrder(order, 1L);
-            setOrderItemState(item, OrderItemState.DELIVERED);
-
-            // when
-            item.forceConfirm();
-
-            // then
-            assertThat(item.getState()).isEqualTo(OrderItemState.CONFIRMED);
-        }
-
-        @Test
-        @DisplayName("이미 CONFIRMED 상태에서 강제 확정 시 예외 발생")
-        void forceConfirm_alreadyConfirmed_throwsException() throws Exception {
-            // given
-            OrderItem item = addItemToOrder(order, 1L);
-            setOrderItemState(item, OrderItemState.CONFIRMED);
-
-            // when & then
-            assertThatThrownBy(() -> item.forceConfirm())
-                    .isInstanceOf(CustomException.class);
-        }
-
-        @Test
-        @DisplayName("CANCELLED 상태에서 강제 확정 시 예외 발생")
-        void forceConfirm_cancelled_throwsException() throws Exception {
-            // given
-            OrderItem item = addItemToOrder(order, 1L);
-            setOrderItemState(item, OrderItemState.CANCELLED);
-
-            // when & then
-            assertThatThrownBy(() -> item.forceConfirm())
-                    .isInstanceOf(CustomException.class);
-        }
     }
 
     @Nested

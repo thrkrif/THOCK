@@ -41,11 +41,13 @@ public class MarketInboundEventIdempotencyKeyResolver {
         );
     }
 
+    /** 한 주문에서 같은 금액을 여러 번 환불할 수 있으므로 refundId로 구분한다. refundId가 없던 때의 이벤트는 금액으로 구분한다 */
     public String paymentRefundCompleted(PaymentRefundCompletedEvent event) {
+        String refundId = event.dto().refundId();
         return String.join(":",
                 "payment-refund-completed",
                 event.dto().orderId(),
-                String.valueOf(event.dto().amount())
+                refundId != null ? refundId : String.valueOf(event.dto().amount())
         );
     }
 }

@@ -17,6 +17,7 @@ import com.thock.back.market.domain.MarketPolicy;
 import com.thock.back.market.domain.Order;
 import com.thock.back.market.domain.OrderCancelHistory;
 import com.thock.back.market.domain.OrderItem;
+import com.thock.back.market.domain.OrderItemState;
 import com.thock.back.market.domain.OrderState;
 import com.thock.back.market.in.dto.req.OrderCreateRequest;
 import com.thock.back.market.in.dto.res.OrderCreateResponse;
@@ -44,6 +45,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -54,6 +56,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -337,6 +340,75 @@ class OrderSagaTest {
         });
     }
 
+    @Test
+    @DisplayName("[#62] 일부만 환불하면 나머지 상품은 그대로 두고, 나중에 취소하면 그 상품만 환불하고 쿠폰을 돌려준다")
+    void refundOfSomeItems_keepsOthersAndAllowsLaterCancel() {
+        createOrder("key-1");
+        completePayment();
+        List<Long> itemIds = order().getItems().stream().map(OrderItem::getId).toList();
+        events.clear();
+
+        cancelItems(List.of(itemIds.get(0)));
+        completeRefund();
+        completeRefund();
+
+        assertThat(order().getState()).isEqualTo(OrderState.PARTIALLY_REFUNDED);
+        assertThat(itemStates()).containsExactly(OrderItemState.REFUNDED, OrderItemState.PAYMENT_COMPLETED);
+        assertThat(settlementTypes()).as("중복 이벤트는 무시하고 나머지 상품은 정산하지 않는다").containsExactly("REFUND_COMPLETED");
+        assertThat(stockEvents()).containsExactly(release(new StockOrderItemDto(KEYBOARD, 2)));
+        assertThat(couponStatus()).isEqualTo(MemberCouponStatus.USED);
+
+        events.clear();
+        cancelItems(List.of(itemIds.get(1)));
+        assertThat(couponStatus()).isEqualTo(MemberCouponStatus.AVAILABLE);
+        completeRefund();
+
+        assertThat(order().getState()).isEqualTo(OrderState.REFUNDED);
+        assertThat(settlementTypes()).as("먼저 환불한 상품은 다시 보내지 않는다").containsExactly("REFUND_COMPLETED");
+        assertThat(stockEvents()).containsExactly(release(new StockOrderItemDto(KEYCAP, 1)));
+    }
+
+    @Test
+    @DisplayName("[#62] 부분 환불된 주문에서 같은 상품의 취소와 구매 확정이 겹치면 하나만 성공한다")
+    void cancelAndConfirmOfSameItem_onlyOneSucceeds() {
+        createOrder("key-1");
+        completePayment();
+        List<Long> itemIds = order().getItems().stream().map(OrderItem::getId).toList();
+        cancelItems(List.of(itemIds.get(0)));
+        completeRefund();
+        tx.executeWithoutResult(status -> em.createQuery("update OrderItem i set i.state = :state where i.id = :id")
+                .setParameter("state", OrderItemState.DELIVERED).setParameter("id", itemIds.get(1)).executeUpdate());
+
+        assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
+            Order order = em.find(Order.class, orderId());
+            order.confirmItems(List.of(itemIds.get(1)));
+            // 확정을 저장하기 전에 다른 요청이 먼저 취소한다
+            CompletableFuture.runAsync(() -> cancelItems(List.of(itemIds.get(1)))).join();
+        })).isInstanceOf(OptimisticLockingFailureException.class);
+
+        assertThat(itemStates()).containsExactly(OrderItemState.REFUNDED, OrderItemState.CANCELLED);
+    }
+
+    @Test
+    @DisplayName("[#62] 부분 환불된 주문에서 취소와 구매 확정이 겹치면, 먼저 저장된 구매 확정을 취소가 덮어쓰지 않는다")
+    void confirmBeforeCancelCommits_isNotOverwritten() {
+        createOrder("key-1");
+        completePayment();
+        List<Long> itemIds = order().getItems().stream().map(OrderItem::getId).toList();
+        cancelItems(List.of(itemIds.get(0)));
+        completeRefund();
+        tx.executeWithoutResult(status -> em.createQuery("update OrderItem i set i.state = :state where i.id = :id")
+                .setParameter("state", OrderItemState.DELIVERED).setParameter("id", itemIds.get(1)).executeUpdate());
+
+        assertThatThrownBy(() -> tx.executeWithoutResult(status -> {
+            em.find(Order.class, orderId()).cancelItems(List.of(itemIds.get(1)), CancelReasonType.CHANGE_OF_MIND, null);
+            CompletableFuture.runAsync(() -> tx.executeWithoutResult(inner ->
+                    em.find(Order.class, orderId()).confirmItems(List.of(itemIds.get(1))))).join();
+        })).isInstanceOf(OptimisticLockingFailureException.class);
+
+        assertThat(itemStates()).containsExactly(OrderItemState.REFUNDED, OrderItemState.CONFIRMED);
+    }
+
     // ---------------------------------------------------------------- 다시 요청할 때
 
     @Test
@@ -386,6 +458,10 @@ class OrderSagaTest {
                 MEMBER_ID, order().getId(), itemIds, CancelReasonType.CHANGE_OF_MIND, null);
     }
 
+    private void completeRefund() {
+        completeRefundUseCase.completeRefund(order().getOrderNumber());
+    }
+
     private void completePayment() {
         completeOrderPaymentUseCase.completeOrderPayment(order().getOrderNumber());
     }
@@ -419,6 +495,18 @@ class OrderSagaTest {
     private Order order() {
         return tx.execute(status -> em.createQuery(
                 "select o from Order o join fetch o.items order by o.id desc", Order.class).getResultList().get(0));
+    }
+
+    private Long orderId() {
+        return em.createQuery("select max(o.id) from Order o", Long.class).getSingleResult();
+    }
+
+    private List<OrderItemState> itemStates() {
+        return order().getItems().stream().map(OrderItem::getState).toList();
+    }
+
+    private MarketOrderStockChangedEvent release(StockOrderItemDto item) {
+        return new MarketOrderStockChangedEvent(order().getOrderNumber(), StockEventType.RELEASE, List.of(item));
     }
 
     private MemberCouponStatus couponStatus() {

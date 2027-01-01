@@ -102,6 +102,6 @@ public class PaymentRefundTransaction {
         payment.refund(refund.getAmount());
         payment.createPaymentLogEvent();
         eventPublisher.publish(new PaymentRefundCompletedEvent(
-                new RefundResponseDto(memberId, payment.getOrderId(), refund.getAmount())));
+                new RefundResponseDto(memberId, payment.getOrderId(), refund.getAmount(), refund.getRefundId())));
     }
 }

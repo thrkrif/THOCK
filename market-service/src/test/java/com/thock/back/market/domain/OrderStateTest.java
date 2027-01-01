@@ -56,31 +56,10 @@ class OrderStateTest {
         }
     }
 
-    @Nested
-    @DisplayName("canCompleteRefund - 환불 완료 가능 상태 테스트")
-    class CanCompleteRefundTest {
-
-        @Test
-        @DisplayName("CANCELLED 상태는 환불 완료 가능하다")
-        void cancelled_canCompleteRefund() {
-            assertThat(OrderState.CANCELLED.canCompleteRefund()).isTrue();
-        }
-
-        @Test
-        @DisplayName("PARTIALLY_CANCELLED 상태는 환불 완료 가능하다")
-        void partiallyCancelled_canCompleteRefund() {
-            assertThat(OrderState.PARTIALLY_CANCELLED.canCompleteRefund()).isTrue();
-        }
-
-        @ParameterizedTest
-        @EnumSource(value = OrderState.class, names = {
-                "PENDING_STOCK", "PENDING_PAYMENT", "PAYMENT_COMPLETED", "PREPARING",
-                "SHIPPING", "DELIVERED", "CONFIRMED",
-                "PARTIALLY_REFUNDED", "REFUNDED", "PARTIALLY_SHIPPED"
-        })
-        @DisplayName("취소 상태 외에는 환불 완료 불가능하다")
-        void otherStates_cannotCompleteRefund(OrderState state) {
-            assertThat(state.canCompleteRefund()).isFalse();
-        }
+    @ParameterizedTest
+    @EnumSource(OrderState.class)
+    @DisplayName("isFullyCancelled - 모든 상품이 취소됐거나 환불까지 끝난 상태만 해당한다")
+    void isFullyCancelled(OrderState state) {
+        assertThat(state.isFullyCancelled()).isEqualTo(state == OrderState.CANCELLED || state == OrderState.REFUNDED);
     }
 }

@@ -24,4 +24,9 @@ public abstract class BaseIdAndTime extends BaseEntity {
     private LocalDateTime createdAt;
     @LastModifiedDate
     private LocalDateTime updatedAt;
+
+    /** 연관된 엔티티만 바뀌었을 때도 이 엔티티를 바뀐 것으로 만들어 version을 올린다 */
+    protected void touch() {
+        this.updatedAt = LocalDateTime.now();
+    }
 }

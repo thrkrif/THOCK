@@ -278,7 +278,11 @@ public class Order extends BaseIdAndTime {
             return;
         }
 
-        Long refundAmount = calculateRefundAmount(orderItems);
+        List<OrderItem> canceledBefore = this.items.stream()
+                .filter(item -> item.getState() == OrderItemState.CANCELLED || item.getState() == OrderItemState.REFUNDED)
+                .toList();
+        boolean refundInProgress = canceledBefore.stream().anyMatch(item -> item.getState() == OrderItemState.CANCELLED);
+        Long refundAmount = calculateRefundAmount(orderItems, canceledBefore);
 
         // 4. 각 아이템 취소 처리
         orderItems.forEach(item -> item.cancel(cancelReasonType, cancelReasonDetail));
@@ -287,8 +291,12 @@ public class Order extends BaseIdAndTime {
         log.info("🚫 상품 부분 취소: orderId={}, count={}, reason={}",
                 getId(), orderItemIds.size(), cancelReasonType);
 
-        // 앞선 취소에서 낸 돈을 이미 모두 돌려줬다. 그 환불이 끝날 때 이 상품도 함께 환불 완료가 된다
-        if (refundAmount == 0 && this.totalSalePrice > 0) {
+        // 앞선 취소에서 낸 돈을 모두 돌려줘 더 요청할 환불이 없다.
+        // 그 환불이 진행 중이면 끝날 때 이 상품도 함께 환불 완료가 되고, 이미 끝났으면 알려 줄 이벤트가 없으므로 여기서 끝낸다
+        if (refundAmount == 0 && !canceledBefore.isEmpty()) {
+            if (!refundInProgress) {
+                completeRefund();
+            }
             return;
         }
 
@@ -309,70 +317,32 @@ public class Order extends BaseIdAndTime {
 
     /**
      * 환불 완료 처리 (Payment 모듈에서 환불 완료 이벤트 수신 시)
-     * 부분 환불 시 나머지 아이템들은 강제 구매확정 처리
-     * 이후 추가 취소/환불은 CS 처리로 진행
-     * TODO: 환불 주문 건 정산으로 넘기기, 각 orderItem에 대해서 수량 별 취소까지 가능
+     * 취소된 상품만 환불 완료로 바꾼다. 나머지 상품은 배송과 구매 확정을 그대로 이어 가고, 나중에 또 취소할 수도 있다.
      */
-    public void completeRefund(){
-        // 이미 부분, 전체 환불이면 무시 (멱등성)
-        if (this.state == OrderState.PARTIALLY_REFUNDED || this.state == OrderState.REFUNDED) {
-            log.info("이미 환불 완료된 주문 (중복 이벤트 무시): orderNumber={}", orderNumber);
-            return;
-        }
+    public void completeRefund() {
+        List<OrderItem> refundedItems = this.items.stream()
+                .filter(item -> item.getState().canCompleteRefund())
+                .toList();
 
-        // 주문 취소 이후 상태 : 환불 가능한 상태 체크
-        if (!this.state.canCompleteRefund()) {
+        if (refundedItems.isEmpty()) {
+            if (this.state == OrderState.PARTIALLY_REFUNDED || this.state == OrderState.REFUNDED) {
+                log.info("이미 환불 완료된 주문 (중복 이벤트 무시): orderNumber={}", orderNumber);
+                return;
+            }
             throw new CustomException(ErrorCode.ORDER_CANNOT_REFUND);
         }
 
-        // 1. 취소된 아이템들을 환불 완료로 변경
-        this.items.stream()
-                .filter(item -> item.getState().canCompleteRefund())
-                .forEach(OrderItem::completeRefund);
+        refundedItems.forEach(OrderItem::completeRefund);
+        updateStateFromItems();
 
-        // 2. 활성 상태 아이템들을 강제 구매확정 처리
-        List<OrderItem> forceConfirmedItems = this.items.stream()
-                .filter(item -> item.getState().isActiveState())
-                .toList();
-        forceConfirmedItems.forEach(OrderItem::forceConfirm);
-
-        // 3. 상태 결정: 모든 아이템이 REFUNDED인지 확인
-        boolean allRefunded = this.items.stream()
-                .allMatch(item -> item.getState() == OrderItemState.REFUNDED);
-
-        // 4. Settlement 이벤트 발행: 환불 아이템 + 강제 구매확정 아이템
-        List<OrderItem> refundedOrderItems = this.items.stream()
-                .filter(item -> item.getState() == OrderItemState.REFUNDED)
-                .toList();
-
-        List<SettlementOrderItemDto> refundedItems = refundedOrderItems.stream()
+        // 앞서 환불한 상품을 다시 보내면 정산에서 두 번 차감되므로 이번에 환불된 상품만 보낸다
+        publishEvent(new MarketOrderSettlementEvent(refundedItems.stream()
                 .map(item -> item.toSettlementDto(SettlementEventType.REFUND_COMPLETED))
-                .toList();
+                .toList()));
+        publishStockEvent(StockEventType.RELEASE, refundedItems);
 
-        List<SettlementOrderItemDto> confirmedItems = forceConfirmedItems.stream()
-                .map(item -> item.toSettlementDto(SettlementEventType.PURCHASE_CONFIRMED))
-                .toList();
-
-        if (!refundedItems.isEmpty()) {
-            publishEvent(new MarketOrderSettlementEvent(refundedItems));
-            log.info("📊 환불 Settlement 이벤트 발행: orderNumber={}, count={}", orderNumber, refundedItems.size());
-            publishStockEvent(StockEventType.RELEASE, refundedOrderItems);
-        }
-
-        if (!confirmedItems.isEmpty()) {
-            publishEvent(new MarketOrderSettlementEvent(confirmedItems));
-            log.info("📊 환불 Settlement 이벤트 발행: orderNumber={}, count={}", orderNumber, confirmedItems.size());
-            publishStockEvent(StockEventType.COMMIT, forceConfirmedItems);
-        }
-
-
-        if (allRefunded) {
-            this.state = OrderState.REFUNDED;
-            log.info("💰 전체 환불 완료: orderId={}, orderNumber={}", getId(), getOrderNumber());
-        } else {
-            this.state = OrderState.PARTIALLY_REFUNDED;
-            log.info("💰 부분 환불 완료: orderId={}, orderNumber={}", getId(), getOrderNumber());
-        }
+        log.info("💰 환불 완료: orderId={}, orderNumber={}, state={}, itemCount={}",
+                getId(), orderNumber, state, refundedItems.size());
     }
 
     /**
@@ -431,6 +401,10 @@ public class Order extends BaseIdAndTime {
             return;
         }
 
+        // 부분 환불된 주문처럼 상품만 바뀌고 주문 상태는 그대로일 때도 version을 올린다.
+        // 그래야 같은 상품의 취소와 구매 확정, 배송 처리가 겹치면 한쪽이 실패한다
+        touch();
+
         int totalItems = items.size();
         Map<OrderItemState, Long> stateCounts = buildStateCounts();
         long confirmedCount = getStateCount(stateCounts, OrderItemState.CONFIRMED);
@@ -441,9 +415,6 @@ public class Order extends BaseIdAndTime {
         long preparingCount = getStateCount(stateCounts, OrderItemState.PREPARING);
         long paymentCompletedCount = getStateCount(stateCounts, OrderItemState.PAYMENT_COMPLETED);
 
-        // 취소/환불된 아이템 수
-        long cancelledOrRefundedCount = cancelledCount + refundedCount;
-
         // 1. 모든 아이템이 구매 확정
         if (confirmedCount == totalItems) {
             this.state = OrderState.CONFIRMED;
@@ -452,17 +423,17 @@ public class Order extends BaseIdAndTime {
         else if (refundedCount == totalItems) {
             this.state = OrderState.REFUNDED;
         }
-        // 3. 모든 아이템이 취소됨
-        else if (cancelledCount == totalItems) {
+        // 3. 모든 아이템이 취소됨 (일부는 먼저 환불됐을 수 있다)
+        else if (cancelledCount + refundedCount == totalItems) {
             this.state = OrderState.CANCELLED;
         }
-        // 4. 일부 아이템 환불 완료 (나머지는 구매 확정)
-        else if (refundedCount > 0 && (refundedCount + confirmedCount) == totalItems) {
-            this.state = OrderState.PARTIALLY_REFUNDED;
-        }
-        // 5. 일부 아이템 취소 (환불 대기 중)
-        else if (cancelledOrRefundedCount > 0) {
+        // 4. 일부 아이템 취소 (환불 대기 중)
+        else if (cancelledCount > 0) {
             this.state = OrderState.PARTIALLY_CANCELLED;
+        }
+        // 5. 일부 아이템 환불 완료. 나머지 아이템의 배송 상태는 아이템마다 따로 보여 준다
+        else if (refundedCount > 0) {
+            this.state = OrderState.PARTIALLY_REFUNDED;
         }
         // 6. 모든 아이템 배송 완료
         else if (deliveredCount == totalItems) {
@@ -519,10 +490,7 @@ public class Order extends BaseIdAndTime {
     }
 
     // 쿠폰을 쓴 주문은 상품 금액의 합이 낸 돈보다 크다. 나눠서 취소해도 낸 돈까지만 돌려준다
-    private Long calculateRefundAmount(List<OrderItem> orderItems) {
-        List<OrderItem> canceledBefore = this.items.stream()
-                .filter(item -> item.getState() == OrderItemState.CANCELLED)
-                .toList();
+    private Long calculateRefundAmount(List<OrderItem> orderItems, List<OrderItem> canceledBefore) {
         long refundable = Math.max(this.totalSalePrice - sumSalePrice(canceledBefore), 0L);
         return Math.min(sumSalePrice(orderItems), refundable);
     }
