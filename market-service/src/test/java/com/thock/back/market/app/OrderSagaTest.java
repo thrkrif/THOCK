@@ -221,15 +221,15 @@ class OrderSagaTest {
     }
 
     @Test
-    @DisplayName("[14] 15분 안에 결제하지 않은 주문은 취소하고 재고, 쿠폰, 결제 요청을 되돌린다")
+    @DisplayName("[14] 5분 안에 결제하지 않은 주문은 취소하고 재고, 쿠폰, 결제 요청을 되돌린다")
     void unpaidOrder_isCanceledAfterDeadline() {
         createOrder("key-1");
 
-        passTime("requestPaymentDate", 14);
+        passTime("requestPaymentDate", 4);
         orderTimeoutScheduler.cancelExpiredOrders();
-        assertThat(order().getState()).as("아직 15분이 지나지 않았다").isEqualTo(OrderState.PENDING_PAYMENT);
+        assertThat(order().getState()).as("아직 5분이 지나지 않았다").isEqualTo(OrderState.PENDING_PAYMENT);
 
-        passTime("requestPaymentDate", 16);
+        passTime("requestPaymentDate", 6);
         orderTimeoutScheduler.cancelExpiredOrders();
 
         assertCompensated(CancelReasonType.PAYMENT_TIMEOUT);

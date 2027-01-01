@@ -91,12 +91,12 @@ stateDiagram-v2
     PENDING_STOCK --> PENDING_PAYMENT: 재고 예약 성공
     PENDING_STOCK --> CANCELLED: 재고 부족, 결과 모름, 1분 초과
     PENDING_PAYMENT --> PAYMENT_COMPLETED: 결제 완료
-    PENDING_PAYMENT --> CANCELLED: 사용자 취소, 지갑 결제 실패, 15분 초과
+    PENDING_PAYMENT --> CANCELLED: 사용자 취소, 지갑 결제 실패, 5분 초과
     CANCELLED --> REFUNDED: 늦게 도착한 결제를 환불
 ```
 
 - `PENDING_STOCK`은 새 상태다. 회원당 결제 대기 주문을 하나로 제한하는 검사에도 포함한다
-- 기한은 기존 `OrderTimeoutScheduler`가 두 상태를 함께 확인한다. 이제 결제를 기다리는 동안 재고를 붙잡으므로 결제 기한을 30분에서 15분으로 줄인다. 실제 청구는 우리 서버가 승인을 요청할 때만 일어나므로, 토스 결제창 유효 시간(30분)보다 짧아도 안전하다. 설정값이므로 운영하면서 조정한다
+- 기한은 기존 `OrderTimeoutScheduler`가 두 상태를 함께 확인한다. 이제 결제를 기다리는 동안 재고를 붙잡으므로 결제 기한을 30분에서 5분으로 줄인다(처음에는 15분이었고 #58에서 다시 줄였다). 실제 청구는 우리 서버가 승인을 요청할 때만 일어나므로, 토스 결제창 유효 시간(30분)보다 짧아도 안전하다. 설정값이므로 운영하면서 조정한다
 
 ### 실패 지점별 처리
 
