@@ -28,6 +28,21 @@
   - 관리자: `idx_order_items_state_delivered (state, delivered_at)`. `delivered_at is null` 조건을 함께 적어야 id 순서대로 읽는다.
 - 목록을 보는 사이 구매자가 취소하면 송장 등록은 `SHIPPING-400-2`로 실패한다.
 
-## 알려진 문제
+## 일부만 취소한 주문
 
-주문상품이 여러 개인 주문에서 **발송 전에 일부만 취소하면 나머지 상품을 보낼 수 없다.** 환불이 끝날 때 `Order.completeRefund()`가 나머지 상품을 바로 구매 확정(`CONFIRMED`)하고 정산으로 넘기기 때문이다. 아직 보내지 않은 상품인데도 발송할 상품 목록에서 빠지고 송장도 등록할 수 없다.
+취소한 상품만 환불하고, 나머지 상품은 배송과 구매 확정을 그대로 이어 간다. 아직 발송하지 않은 상품은 나중에 더 취소할 수 있다.
+
+| 상황 | 주문 상태 | 상품 상태 |
+|---|---|---|
+| A를 취소하고 환불을 기다림 | `PARTIALLY_CANCELLED` | A `CANCELLED`, B `PAYMENT_COMPLETED` |
+| A의 환불이 끝남 | `PARTIALLY_REFUNDED` | A `REFUNDED`, B는 그대로 |
+| B를 배송하고 구매 확정함 | `PARTIALLY_REFUNDED` | A `REFUNDED`, B `SHIPPING` → `DELIVERED` → `CONFIRMED` |
+| B도 취소함 | `CANCELLED` (쿠폰 복원) → `REFUNDED` | 모두 `REFUNDED` |
+
+- 주문은 `PARTIALLY_REFUNDED`로 남으므로 배송이 어디까지 왔는지는 상품 상태로 본다.
+- 한 주문에서 환불이 여러 번 일어난다. 환불 완료 이벤트는 금액이 아니라 `refundId`로 구분한다. 금액으로 구분하면 값이 같은 상품의 두 번째 환불이 중복으로 버려진다.
+- 정산과 재고 이벤트는 이번에 환불된 상품만 보낸다.
+- 상품만 바뀌고 주문 상태가 그대로여도 주문의 `version`을 올린다(`Order.updateStateFromItems()`). 올리지 않으면 같은 상품의 취소와 구매 확정이 겹쳤을 때 환불과 정산이 둘 다 된다. 겹치면 늦은 쪽은 409를 받는다.
+- 환불 완료 이벤트는 어느 상품의 환불인지 담지 않는다. 연달아 취소하면 첫 환불이 끝날 때 취소한 상품이 모두 환불 완료로 보인다. 나머지 금액은 payment가 이어서 환불한다.
+
+2027-01-02 이전에는 환불이 끝날 때 나머지 상품을 바로 구매 확정했다([#62](https://github.com/thrkrif/THOCK/issues/62)). 그래서 보내지 않은 상품이 정산되고 송장도 등록할 수 없었다.

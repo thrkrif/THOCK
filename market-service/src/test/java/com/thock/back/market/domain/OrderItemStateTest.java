@@ -107,27 +107,4 @@ class OrderItemStateTest {
             assertThat(state.isRefundable()).isFalse();
         }
     }
-
-    @Nested
-    @DisplayName("isActiveState - 정상 진행 상태 테스트")
-    class IsActiveStateTest {
-
-        @ParameterizedTest
-        @EnumSource(value = OrderItemState.class, names = {
-                "PAYMENT_COMPLETED", "PREPARING", "SHIPPING", "DELIVERED"
-        })
-        @DisplayName("결제완료~배송완료 상태는 정상 진행 상태이다")
-        void activeStates_isActiveState(OrderItemState state) {
-            assertThat(state.isActiveState()).isTrue();
-        }
-
-        @ParameterizedTest
-        @EnumSource(value = OrderItemState.class, names = {
-                "PENDING_PAYMENT", "CONFIRMED", "CANCELLED", "REFUND_REQUESTED", "REFUNDED"
-        })
-        @DisplayName("결제 대기, 구매확정, 취소/환불 상태는 정상 진행 상태가 아니다")
-        void nonActiveStates_isNotActiveState(OrderItemState state) {
-            assertThat(state.isActiveState()).isFalse();
-        }
-    }
 }

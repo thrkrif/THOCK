@@ -58,16 +58,4 @@ public enum OrderItemState {
     public boolean isRefundable() {
         return this == DELIVERED;
     }
-
-    /**
-     * 정상 진행 중인 상태 (취소/환불/구매확정 아님)
-     * 부분 환불 시 나머지 아이템 강제 구매확정 대상 판별용
-     */
-    public boolean isActiveState() {
-        return  this == PAYMENT_COMPLETED || // 결제 완료
-                this == PREPARING || // 배송 준비중
-                this == SHIPPING || // 배송중
-                this == DELIVERED; // 배송 완료
-    }
-
 }

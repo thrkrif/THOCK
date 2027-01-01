@@ -5,7 +5,6 @@ import com.thock.back.global.exception.ErrorCode;
 import com.thock.back.market.domain.Order;
 import com.thock.back.market.domain.OrderCancelHistory;
 import com.thock.back.market.domain.OrderItem;
-import com.thock.back.market.domain.OrderState;
 import com.thock.back.market.coupon.app.CouponService;
 import com.thock.back.market.out.repository.OrderCancelHistoryRepository;
 import com.thock.back.shared.market.domain.CancelReasonType;
@@ -91,7 +90,7 @@ public class MarketCancelOrderPaymentUseCase {
     }
 
     private void finishCancel(Order order, List<OrderCancelHistory> histories) {
-        if (order.getState() == OrderState.CANCELLED) {
+        if (order.getState().isFullyCancelled()) {
             couponService.restore(order.getBuyer().getId(), order.getCouponId(), order.getOrderNumber());
         }
         orderCancelHistoryRepository.saveAll(histories);

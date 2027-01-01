@@ -104,6 +104,35 @@ class OrderCompensationTest {
     }
 
     @Test
+    @DisplayName("앞선 환불이 끝난 뒤에 나머지를 취소해도 낸 돈까지만 환불을 요청한다")
+    void cancelAfterRefundCompleted_requestsOnlyPaidAmount() {
+        Order order = givenPaidOrder(1_000L, 10_000L, 10_000L);
+        List<Long> itemIds = order.getItems().stream().map(OrderItem::getId).toList();
+
+        cancelItem(order, itemIds.get(0));
+        assertThat(completeRefund(order)).isEqualTo(OrderState.PARTIALLY_REFUNDED);
+        cancelItem(order, itemIds.get(1));
+
+        assertThat(refundRequests).extracting(PaymentCancelRequestDto::amount).containsExactly(10_000L, 9_000L);
+        assertThat(completeRefund(order)).isEqualTo(OrderState.REFUNDED);
+    }
+
+    @Test
+    @DisplayName("낸 돈을 모두 돌려준 뒤에 취소하면 기다릴 환불이 없으므로 바로 환불 완료로 바꾼다")
+    void cancelAfterPaidAmountRefunded_completesImmediately() {
+        Order order = givenPaidOrder(1_000L, 10_000L, 500L);
+        List<Long> itemIds = order.getItems().stream().map(OrderItem::getId).toList();
+
+        cancelItem(order, itemIds.get(0));
+        completeRefund(order);
+        cancelItem(order, itemIds.get(1));
+
+        assertThat(refundRequests).extracting(PaymentCancelRequestDto::amount).containsExactly(9_500L);
+        OrderState state = tx.execute(status -> em.find(Order.class, order.getId()).getState());
+        assertThat(state).isEqualTo(OrderState.REFUNDED);
+    }
+
+    @Test
     @DisplayName("낸 돈을 이미 모두 돌려줬으면 환불을 더 요청하지 않고, 앞선 환불이 끝날 때 함께 환불 완료로 바꾼다")
     void cancelAfterFullyRefunded_doesNotRequestAgain() {
         Order order = givenPaidOrder(1_000L, 10_000L, 500L);
@@ -113,12 +142,7 @@ class OrderCompensationTest {
         cancelItem(order, itemIds.get(1));
         assertThat(refundRequests).extracting(PaymentCancelRequestDto::amount).containsExactly(9_500L);
 
-        OrderState state = tx.execute(status -> {
-            Order canceled = em.find(Order.class, order.getId());
-            canceled.completeRefund();
-            return canceled.getState();
-        });
-        assertThat(state).isEqualTo(OrderState.REFUNDED);
+        assertThat(completeRefund(order)).isEqualTo(OrderState.REFUNDED);
     }
 
     @Test
@@ -151,6 +175,14 @@ class OrderCompensationTest {
             order.requestPayment(0L);
             order.completePayment();
             return order;
+        });
+    }
+
+    private OrderState completeRefund(Order order) {
+        return tx.execute(status -> {
+            Order canceled = em.find(Order.class, order.getId());
+            canceled.completeRefund();
+            return canceled.getState();
         });
     }
 

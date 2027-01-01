@@ -32,7 +32,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.isA;
 import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 /**
@@ -419,8 +418,14 @@ class PaymentRefundTest extends PaymentIntegrationTest {
     }
 
     private void verifyCompleted(String orderId, Long amount, int count) {
-        verify(eventPublisher, times(count))
-                .publish(new PaymentRefundCompletedEvent(new RefundResponseDto(memberId, orderId, amount)));
+        List<PaymentRefundCompletedEvent> expected = refundsOf(orderId).stream()
+                .filter(refund -> refund.getStatus() == RefundStatus.COMPLETED)
+                .map(refund -> new PaymentRefundCompletedEvent(
+                        new RefundResponseDto(memberId, orderId, amount, refund.getRefundId())))
+                .toList();
+        // 금액이 같아도 refundId가 달라 서로 다른 이벤트다
+        assertThat(expected).hasSize(count).doesNotHaveDuplicates();
+        expected.forEach(event -> verify(eventPublisher).publish(event));
     }
 
     private void assertRejected(String orderId, Long amount, ErrorCode expected) {
