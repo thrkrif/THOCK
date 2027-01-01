@@ -22,8 +22,8 @@ import static org.mockito.Mockito.when;
 class ShippingServiceFindMineTest {
 
     private final ShipmentRepository shipmentRepository = mock(ShipmentRepository.class);
-    private final ShippingService shippingService =
-            new ShippingService(shipmentRepository, mock(ShippingOrderItemRepository.class));
+    private final ShippingOrderItemRepository orderItemRepository = mock(ShippingOrderItemRepository.class);
+    private final ShippingService shippingService = new ShippingService(shipmentRepository, orderItemRepository);
     private final Pageable pageable = PageRequest.of(0, 10);
 
     @Test
@@ -47,5 +47,14 @@ class ShippingServiceFindMineTest {
         when(shipmentRepository.findAllWithOrder(any())).thenReturn(Page.empty());
 
         assertThat(shippingService.findMine(1L, MemberRole.ADMIN, pageable)).isEmpty();
+    }
+
+    @Test
+    void 구매자는_발송할_주문상품을_조회할_수_없다() {
+        assertThatThrownBy(() -> shippingService.findPending(1L, MemberRole.USER, pageable))
+                .isInstanceOf(CustomException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.SHIPPING_SELLER_FORBIDDEN);
+        verifyNoInteractions(orderItemRepository);
     }
 }

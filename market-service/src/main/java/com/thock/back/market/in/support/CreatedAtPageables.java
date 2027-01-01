@@ -14,7 +14,7 @@ import org.springframework.data.domain.Sort;
  */
 public final class CreatedAtPageables {
 
-    static final int MAX_PAGE_SIZE = 50;
+    public static final int MAX_PAGE_SIZE = 50;
     private static final String CREATED_AT = "createdAt";
 
     private CreatedAtPageables() {
