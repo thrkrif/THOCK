@@ -4,6 +4,7 @@ import com.thock.back.global.security.AuthUser;
 import com.thock.back.global.security.AuthenticatedUser;
 import com.thock.back.market.in.support.CreatedAtPageables;
 import com.thock.back.market.shipping.app.ShippingService;
+import com.thock.back.market.shipping.in.dto.PendingShipmentResponse;
 import com.thock.back.market.shipping.in.dto.ShipmentCreateRequest;
 import com.thock.back.market.shipping.in.dto.ShipmentResponse;
 import com.thock.back.market.shipping.in.dto.ShipmentStatusUpdateRequest;
@@ -14,6 +15,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
@@ -53,6 +55,20 @@ public class ShippingController {
             @ParameterObject @PageableDefault(size = 10, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
         return ResponseEntity.ok(shippingService.findMine(
                 user.memberId(), user.role(), CreatedAtPageables.withAllowedSort(pageable)));
+    }
+
+    @Operation(
+            summary = "발송할 주문상품 목록 조회",
+            description = "결제가 끝났고 아직 송장을 등록하지 않은 주문상품을 먼저 주문한 순서로 조회합니다. 관리자는 전체, 판매자는 본인 판매분이며 구매자는 403 입니다. " +
+                    "응답의 orderItemId 로 배송을 등록(POST /api/v1/shipments)하면 목록에서 빠집니다. size 는 최대 50 이고 sort 는 무시합니다."
+    )
+    @GetMapping("/pending")
+    public ResponseEntity<Page<PendingShipmentResponse>> findPending(
+            @AuthUser AuthenticatedUser user,
+            @ParameterObject @PageableDefault(size = 10) Pageable pageable) {
+        int size = Math.min(pageable.getPageSize(), CreatedAtPageables.MAX_PAGE_SIZE);
+        return ResponseEntity.ok(shippingService.findPending(
+                user.memberId(), user.role(), PageRequest.of(pageable.getPageNumber(), size)));
     }
 
     @GetMapping("/{shipmentId}")

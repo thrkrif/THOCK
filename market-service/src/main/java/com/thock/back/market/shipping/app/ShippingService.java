@@ -5,6 +5,7 @@ import com.thock.back.global.exception.ErrorCode;
 import com.thock.back.market.domain.OrderItem;
 import com.thock.back.market.shipping.domain.Shipment;
 import com.thock.back.market.shipping.domain.ShippingStatus;
+import com.thock.back.market.shipping.in.dto.PendingShipmentResponse;
 import com.thock.back.market.shipping.in.dto.ShipmentCreateRequest;
 import com.thock.back.market.shipping.in.dto.ShipmentResponse;
 import com.thock.back.market.shipping.in.dto.ShipmentTrackingUpdateRequest;
@@ -76,6 +77,15 @@ public class ShippingService {
                 ? shipmentRepository.findAllWithOrder(pageable)
                 : shipmentRepository.findBySellerId(memberId, pageable);
         return shipments.map(ShipmentResponse::from);
+    }
+
+    /** 발송할 주문상품: 판매자는 본인 판매분, 관리자는 전체 */
+    @Transactional(readOnly = true)
+    public Page<PendingShipmentResponse> findPending(Long memberId, MemberRole role, Pageable pageable) {
+        requireSellerOrAdmin(role);
+        return role == MemberRole.ADMIN
+                ? orderItemRepository.findAllPending(pageable)
+                : orderItemRepository.findPendingBySellerId(memberId, pageable);
     }
 
     @Transactional(readOnly = true)
