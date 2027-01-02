@@ -6,6 +6,10 @@
 # application.yml의 기본값 (Docker 서비스 이름) 사용
 # 또는 필요시 환경변수로 오버라이드 가능
 
+# application.yml의 기본 키는 로컬 전용이다. 저장소에 공개된 키라서 운영에서는 환경변수가 없으면 서버가 뜨지 않게 한다
+jwt:
+  secret: ${JWT_SECRET_KEY}
+
 # Swagger Production 설정
 swagger:
   server:

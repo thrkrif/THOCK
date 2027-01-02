@@ -16,6 +16,10 @@ spring:
       ddl-auto: validate
     show-sql: false  # SQL 로그 끄기
 
+# application.yml의 기본 키는 로컬 전용이다. 저장소에 공개된 키라서 운영에서는 환경변수가 없으면 서버가 뜨지 않게 한다
+jwt:
+  secret: ${JWT_SECRET_KEY}
+
 logging:
   level:
     root: INFO
