@@ -31,12 +31,6 @@ jwt:
   refresh-token-exp-seconds: 1209600
   issuer: "thock-local"
 
-# Custom 설정
-custom:
-  global:
-    # Local에서는 모든 서비스가 localhost에서 직접 실행됨
-    internalBackUrl: http://localhost:8080
-
 swagger:
   server:
     url: http://localhost:8080

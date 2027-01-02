@@ -8,11 +8,6 @@ spring:
     username: root
     password: root
 
-# 내부 백엔드 URL (Local)
-custom:
-  global:
-    internalBackUrl: http://localhost:8080
-
 swagger:
   server:
     url: http://localhost:8080

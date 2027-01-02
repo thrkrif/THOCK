@@ -28,12 +28,6 @@ spring:
     hibernate:
       ddl-auto: validate
 
-# Custom 설정
-custom:
-  global:
-    # Docker 내부에서는 서비스 이름으로 통신
-    internalBackUrl: http://api-gateway:8080
-
 swagger:
   server:
     url: http://localhost:8080

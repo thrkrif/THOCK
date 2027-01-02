@@ -8,11 +8,6 @@ spring:
     username: ${MYSQL_USER}
     password: ${MYSQL_PASSWORD}
 
-# 내부 백엔드 URL (Docker)
-custom:
-  global:
-    internalBackUrl: http://api-gateway:8080
-
 swagger:
   server:
     url: http://localhost:8080

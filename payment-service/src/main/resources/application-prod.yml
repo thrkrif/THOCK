@@ -14,11 +14,6 @@ spring:
       ddl-auto: validate
     show-sql: false  # SQL 로그 끄기
 
-# 내부 백엔드 URL (Production)
-custom:
-  global:
-    internalBackUrl: ${INTERNAL_BACK_URL:http://13.209.190.62}
-
 logging:
   level:
     root: INFO
@@ -26,5 +21,6 @@ logging:
 
 swagger:
   server:
-    url: ${SWAGGER_SERVER_URL:http://13.209.190.62}
+    # 기본값 /는 Swagger 화면을 연 주소를 그대로 쓴다
+    url: ${SWAGGER_SERVER_URL:/}
     description: Production API Gateway

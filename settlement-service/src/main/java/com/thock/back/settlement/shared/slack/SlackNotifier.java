@@ -1,24 +1,36 @@
 package com.thock.back.settlement.shared.slack;
 
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.BufferingClientHttpRequestFactory;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
-import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.client.RestClient;
 
+import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.Map;
 
 @Component
-@RequiredArgsConstructor
 @Slf4j
 public class SlackNotifier {
 
-    private final WebClient.Builder webClientBuilder;
+    private static final Duration TIMEOUT = Duration.ofSeconds(5);
 
-    @Value("${slack.webhook-url:}")
-    private String webhookUrl;
+    private final RestClient restClient;
+    private final String webhookUrl;
+
+    public SlackNotifier(@Value("${slack.webhook-url:}") String webhookUrl) {
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(
+                HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(TIMEOUT).build());
+        requestFactory.setReadTimeout(TIMEOUT);
+        // 본문을 모아서 보내야 Content-Length가 붙는다. 그냥 보내면 chunked로 나간다
+        this.restClient = RestClient.builder()
+                .requestFactory(new BufferingClientHttpRequestFactory(requestFactory))
+                .build();
+        this.webhookUrl = webhookUrl;
+    }
 
     public void notifyMonthlySettlementFailure(Long sellerId, String targetYearMonth, int retryCount, String reason) {
         if (webhookUrl == null || webhookUrl.isBlank()) {
@@ -36,15 +48,12 @@ public class SlackNotifier {
                 """.formatted(sellerId, targetYearMonth, retryCount, sanitize(reason));
 
         try {
-            webClientBuilder.build()
-                    .post()
+            restClient.post()
                     .uri(webhookUrl)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .bodyValue(Map.of("text", text))
+                    .body(Map.of("text", text))
                     .retrieve()
-                    .toBodilessEntity()
-                    .timeout(Duration.ofSeconds(5))
-                    .block();
+                    .toBodilessEntity();
         } catch (Exception e) {
             log.error("[Slack] monthly settlement failure alert send failed. sellerId={}, targetYearMonth={}",
                     sellerId, targetYearMonth, e);

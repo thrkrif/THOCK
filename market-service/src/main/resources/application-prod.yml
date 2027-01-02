@@ -35,5 +35,6 @@ logging:
 
 swagger:
   server:
-    url: ${SWAGGER_SERVER_URL:http://13.209.190.62}
+    # 기본값 /는 Swagger 화면을 연 주소를 그대로 쓴다
+    url: ${SWAGGER_SERVER_URL:/}
     description: Production API Gateway
