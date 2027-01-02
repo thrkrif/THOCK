@@ -27,7 +27,6 @@ dependencies {
         exclude group: 'org.springframework.boot', module: 'spring-boot-starter-security'
         exclude group: 'org.springdoc', module: 'springdoc-openapi-starter-webmvc-ui'
         exclude group: 'org.springframework.boot', module: 'spring-boot-starter-data-jpa'
-        exclude group: 'org.springframework.boot', module: 'spring-boot-starter-batch'
     }
 
     // Spring Cloud Gateway (includes WebFlux)
@@ -38,11 +37,6 @@ dependencies {
 
     // .env 파일 로드
     implementation 'me.paulschwarz:spring-dotenv:4.0.0'
-
-    // JWT (from common)
-    implementation 'io.jsonwebtoken:jjwt-api:0.12.6'
-    runtimeOnly 'io.jsonwebtoken:jjwt-impl:0.12.6'
-    runtimeOnly 'io.jsonwebtoken:jjwt-jackson:0.12.6'
 
     // Lombok
     compileOnly 'org.projectlombok:lombok'
@@ -57,12 +51,8 @@ dependencies {
     // Swagger (WebFlux UI)
     implementation 'org.springdoc:springdoc-openapi-starter-webflux-ui:2.8.9'
 
-    // SpringDoc Gateway 지원
-    implementation 'org.springdoc:springdoc-openapi-starter-webflux-api:2.8.9'
-
     // Test
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
-    testImplementation 'io.projectreactor:reactor-test'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 

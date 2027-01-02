@@ -15,11 +15,6 @@ spring:
       hibernate:
         dialect: org.hibernate.dialect.H2Dialect
 
-  batch:
-    job:
-      enabled: false
-    jdbc:
-      initialize-schema: never
   kafka:
     listener:
       auto-startup: false

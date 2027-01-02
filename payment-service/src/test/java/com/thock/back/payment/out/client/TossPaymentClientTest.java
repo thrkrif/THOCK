@@ -9,14 +9,21 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.http.HttpHeaders;
 
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -55,6 +62,7 @@ class TossPaymentClientTest {
         RecordedRequest request = server.takeRequest();
         assertThat(request.getPath()).isEqualTo("/v1/payments/confirm");
         assertThat(request.getHeader("Idempotency-Key")).isEqualTo("key");
+        assertThat(request.getHeader(HttpHeaders.CONTENT_LENGTH)).isEqualTo(String.valueOf(request.getBodySize()));
         assertThat(request.getHeader(HttpHeaders.AUTHORIZATION))
                 .isEqualTo("Basic " + Base64.getEncoder().encodeToString("test-key:".getBytes(StandardCharsets.UTF_8)));
     }
@@ -62,6 +70,7 @@ class TossPaymentClientTest {
     @ParameterizedTest(name = "{0} {1} -> {2}")
     @CsvSource({
             "403, REJECT_CARD_PAYMENT, NOT_APPROVED",
+            "401, UNAUTHORIZED_KEY, NOT_APPROVED",
             "404, NOT_FOUND_PAYMENT_SESSION, NOT_APPROVED",
             "400, ALREADY_PROCESSED_PAYMENT, UNKNOWN",
             "400, ALREADY_PROCESSING_REQUEST, UNKNOWN",
@@ -164,6 +173,44 @@ class TossPaymentClientTest {
         server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST));
         assertThat(client.cancel("key", 3_000L, "단순 변심", "refund-1").status()).isEqualTo(PgCancelResult.Status.UNKNOWN);
         assertThat(server.getRequestCount()).isEqualTo(5);
+    }
+
+    @Test
+    @Timeout(5)
+    @DisplayName("응답 본문이 오다가 멈춰도 계속 기다리지 않고 결과를 모르는 것으로 본다")
+    void stalledBody_isUnknown() {
+        server.enqueue(json(200, """
+                {"status": "DONE", "orderId": "ORDER-1", "totalAmount": 10000}
+                """).throttleBody(10, 1, TimeUnit.SECONDS));
+
+        assertThat(client.confirm("key", "ORDER-1", 10_000L).status()).isEqualTo(Status.UNKNOWN);
+    }
+
+    @Test
+    @DisplayName("연결 시간이 초과된 승인 요청도 전달되지 않았으므로 승인되지 않은 것으로 본다")
+    void connectTimeout_isNotApproved() throws IOException {
+        // 받아 주지 않는 대기열을 가득 채워, 새 연결이 응답을 받지 못하게 한다
+        try (ServerSocket busy = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            List<SocketChannel> waiting = new ArrayList<>();
+            try {
+                for (int i = 0; i < 20; i++) {
+                    SocketChannel channel = SocketChannel.open();
+                    waiting.add(channel);
+                    channel.configureBlocking(false);
+                    channel.connect(busy.getLocalSocketAddress());
+                }
+                TossPaymentClient blocked = new TossPaymentClient(
+                        "http://127.0.0.1:" + busy.getLocalPort(), "test-key", Duration.ofSeconds(10));
+
+                PgPaymentResult result = blocked.confirm("key", "ORDER-1", 10_000L);
+
+                assertThat(result.status()).as(result.toString()).isEqualTo(Status.NOT_APPROVED);
+            } finally {
+                for (SocketChannel channel : waiting) {
+                    channel.close();
+                }
+            }
+        }
     }
 
     @Test
